@@ -1,0 +1,10 @@
+# Gegevens, sleutels, certificaten en inrichtingsbestanden met echte inhoud horen nooit in de broncode.
+data/
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.pem
+*.crt
+opdracht-*.json
+node_modules/

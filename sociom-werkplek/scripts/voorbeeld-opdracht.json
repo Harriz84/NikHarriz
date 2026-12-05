@@ -1,0 +1,30 @@
+{
+  "opdracht": {
+    "naam": "Voorbeeldopdracht welzijn (fictief)",
+    "opdrachtgever": "Gemeente Voorbeeldstad",
+    "jaar": 2026,
+    "status": "concept",
+    "bandbreedte_pct": 10,
+    "bandbreedte_basis": "hoofdactiviteit",
+    "kernen": ["Centrum", "Noord", "Zuid", "Oost", "West", "Buitengebied"],
+    "doelgroepen": ["Jeugd tot 12", "Jongeren 12-23", "Volwassenen", "Ouderen 67+", "Gezinnen", "Nieuwkomers"],
+    "partners": ["Huisarts", "School", "Wijkteam", "Woningcorporatie", "Politie", "GGD"],
+    "signaalsoorten": ["Eenzaamheid", "Geldzorgen", "Wonen", "Overlast", "Mentale gezondheid", "Voorzieningen", "Anders"]
+  },
+  "hoofdactiviteiten": [
+    { "naam": "Jeugd", "doel": "Fictief voorbeelddoel: kinderen en jongeren doen mee in hun buurt.", "prioriteit": "Fictieve prioriteit: meer aanwezig zijn op straat in Noord.", "budget": 100000 },
+    { "naam": "Buurt", "doel": "Fictief voorbeelddoel: bewoners organiseren samen activiteiten.", "prioriteit": "Fictieve prioriteit: een bewonersinitiatief starten in Oost.", "budget": 80000 },
+    { "naam": "Persoonlijke hulp", "doel": "Fictief voorbeelddoel: inwoners met een vraag krijgen snel een luisterend oor.", "prioriteit": "Fictieve prioriteit: de wachttijd korter dan een week houden.", "budget": 150000 },
+    { "naam": "Vrijwillige inzet", "doel": "Fictief voorbeelddoel: vrijwilligers vinden passend werk.", "prioriteit": "", "budget": 60000 }
+  ],
+  "themas": [
+    { "naam": "Wie bereiken we en waar", "toelichting": "Fictief thema voor de demonstratie.", "indicatoren": ["bereik", "spreiding", "output"] },
+    { "naam": "Hoe snel en hoe goed", "toelichting": "Fictief thema voor de demonstratie.", "indicatoren": ["wachttijd", "ervaring_inwoner", "ervaring_partner"] },
+    { "naam": "Samen en signalen", "toelichting": "Fictief thema voor de demonstratie.", "indicatoren": ["verwijzingen", "netwerk", "signalen"] }
+  ],
+  "leveringen": [
+    { "datum": "2026-12-20", "moment": "", "omschrijving": "Fictief: voortgangsnotitie vierde kwartaal", "overleg": "Voortgangsgesprek" },
+    { "datum": "2027-02-01", "moment": "", "omschrijving": "Fictief: jaarverslag aanleveren", "overleg": "Overleg met de opdrachtgever" },
+    { "datum": null, "moment": "Voor elk voortgangsgesprek", "omschrijving": "Fictief: korte voortgangsnotitie per hoofdactiviteit", "overleg": "Voortgangsgesprek" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "sociom-werkplek",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Besloten werkplek voor sociaal werk: registratie, afspraken, signalen en verantwoording. Draait op een eigen server, zonder internet.",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "certificaat": "sh scripts/maak-certificaat.sh",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}
