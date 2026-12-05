@@ -1,5 +1,5 @@
 // Het bureaublad: inloggen, pictogrammen, vensters, taakbalk en de live-verbinding.
-import { api, bus, h, icoon, knop, leeg, meldFout, staat, toast, veld } from './kern.js';
+import { api, bus, dialoog, dienstNaam, h, icoon, knop, leeg, meldFout, staat, toast, veld } from './kern.js';
 import portal from './apps/portal.js';
 import registratie from './apps/registratie.js';
 import afspraken from './apps/afspraken.js';
@@ -110,7 +110,9 @@ function tekenTaakbalk() {
   tekenTaakbalk.timer = setInterval(tik, 20000);
   leeg(balk,
     h('button', { class: 'taak-start', type: 'button', title: 'Alle apps', 'aria-haspopup': 'menu', onclick: toonStartmenu }, merk(true)),
-    open, ticker, online,
+    open, ticker,
+    staat.ik.rol !== 'beheerder' ? h('button', { class: 'taak-zoek', type: 'button', title: 'Zoek een dossier (Ctrl + K)', 'aria-label': 'Zoek een dossier', onclick: zoekDossier }, icoon('zoek', 18)) : null,
+    online,
     h('button', { class: 'taak-ik', type: 'button', title: 'Mijn account', onclick: () => openApp('account') }, icoon('persoon', 18), h('span', {}, staat.ik.naam)),
     klok,
     h('button', { class: 'taak-uit', type: 'button', title: 'Uitloggen', 'aria-label': 'Uitloggen', onclick: uitloggen }, icoon('uit', 18)));
@@ -125,6 +127,36 @@ function tekenOpenVensters() {
     onclick: () => { if (v.el.classList.contains('voor') && !v.el.hidden) { v.el.hidden = true; tekenOpenVensters(); } else naarVoren(v); },
   }, icoon(v.app.icoon, 16), h('span', {}, v.app.titel))));
 }
+
+// Snel zoeken: vanaf elke plek met Ctrl + K naar een dossier.
+function zoekDossier() {
+  if (!staat.ik || staat.ik.rol === 'beheerder' || document.getElementById('snelzoek')) return;
+  let sluitDialoog = () => {};
+  let timer = null;
+  const uitkomst = h('ul', { class: 'rij-lijst snelzoek-lijst' });
+  const kies = (id, actie = null) => { sluitDialoog(); openApp('registratie', { dossier: id, actie }); };
+  const zoek = async () => {
+    const term = invoer.value.trim();
+    if (!term) return leeg(uitkomst, h('li', { class: 'stil' }, 'Typ een naam of een kern. Je zoekt in je eigen dossiers en die van je team.'));
+    try {
+      const { dossiers } = await api(`/api/dossiers?mijn=0&status=alle&zoek=${encodeURIComponent(term)}`);
+      leeg(uitkomst, dossiers.length ? dossiers.slice(0, 8).map((d) => h('li', {},
+        h('button', { type: 'button', class: 'rij-knop', onclick: () => kies(d.id) },
+          h('span', { class: 'rij-titel' }, d.naam), h('small', {}, [dienstNaam(d.dienst_id), d.kern, d.status === 'afgesloten' ? 'afgesloten' : ''].filter(Boolean).join(' · ')))))
+        : h('li', { class: 'stil' }, 'Niets gevonden.'));
+    } catch (err) { meldFout(err); }
+    return undefined;
+  };
+  const invoer = h('input', { type: 'search', id: 'snelzoek', placeholder: 'Zoek een inwoner of groep', 'aria-label': 'Zoek een dossier', autocomplete: 'off',
+    oninput: () => { clearTimeout(timer); timer = setTimeout(zoek, 180); },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); uitkomst.querySelector('button')?.click(); } } });
+  dialoog((sluit) => { sluitDialoog = sluit; return [h('h3', {}, 'Zoek een dossier'), invoer, uitkomst]; });
+  zoek();
+  invoer.focus();
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); zoekDossier(); }
+});
 
 // Startmenu: alle apps bereikbaar, ook als een venster het hele scherm vult.
 function toonStartmenu() {

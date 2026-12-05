@@ -14,6 +14,10 @@ export default {
     const afsprakenVak = h('div', { class: 'kaart-inhoud' });
     const wachtVak = h('div', { class: 'kaart-inhoud' });
     const recentVak = h('div', { class: 'kaart-inhoud' });
+    const stilVak = h('div', { class: 'kaart-inhoud' });
+    const stilTitel = h('h3', {}, 'Lang geen contact gehad');
+    const stilKaart = h('section', { class: 'kaart', hidden: true }, stilTitel, stilVak);
+    const mijnVak = h('div', { class: 'mijn-week', hidden: true });
     const berichtenVak = h('div', { class: 'kaart-inhoud' });
     const feedVak = h('ul', { class: 'feed' });
     const onlineVak = h('div', { class: 'online-rij' });
@@ -31,10 +35,12 @@ export default {
         h('div', {}, h('h1', {}, groet()), h('p', { class: 'payoff' }, 'Altijd in de buurt')),
         h('div', { class: 'cirkels', 'aria-hidden': 'true' }, h('span', { class: 'cirkel ring' }), h('span', { class: 'cirkel stippel' }), h('span', { class: 'cirkel vol' }))),
       snel,
+      mijnVak,
       h('div', { class: 'portal-raster' },
         h('div', { class: 'portal-kolom' },
           registreert ? h('section', { class: 'kaart' }, h('h3', {}, 'Mijn afspraken'), afsprakenVak) : null,
           registreert ? h('section', { class: 'kaart' }, h('h3', {}, 'Wacht op eerste contact'), wachtVak) : null,
+          stilKaart,
           registreert ? h('section', { class: 'kaart' }, h('h3', {}, 'Verder waar ik was'), recentVak) : null,
           leverKaart),
         h('div', { class: 'portal-kolom' },
@@ -93,6 +99,27 @@ export default {
             h('span', { class: 'rij-titel' }, w.naam), h('small', {}, [dienstNaam(w.dienst_id) || activiteitNaam(w.hoofdactiviteit_id), w.kern].filter(Boolean).join(' · ')),
             h('span', { class: `datum-label${w.dagen > 7 ? ' telaat' : ''}` }, w.dagen === 0 ? 'vandaag aangemeld' : `${w.dagen} ${w.dagen === 1 ? 'dag' : 'dagen'}`)))))
           : h('p', { class: 'stil' }, 'Niemand wacht op een eerste contact.'));
+
+        // Mijn week in vier getallen: aantikken brengt je naar de plek waar je er iets mee doet.
+        mijnVak.hidden = !d.mijn;
+        if (d.mijn) {
+          const tegel = (getal, label, bijKlik, soort = '') => h('button', { type: 'button', class: `week-tegel ${soort}`.trim(), onclick: bijKlik },
+            h('strong', {}, String(getal)), h('span', {}, label));
+          leeg(mijnVak,
+            tegel(d.mijn.lopend, d.mijn.lopend === 1 ? 'lopend dossier' : 'lopende dossiers', () => ctx.open('registratie')),
+            tegel(d.mijn.contactenWeek, d.mijn.contactenWeek === 1 ? 'contact deze week vastgelegd' : 'contacten deze week vastgelegd', () => ctx.open('registratie')),
+            tegel(d.mijn.afsprakenOpen, d.mijn.afsprakenOpen === 1 ? 'open afspraak' : 'open afspraken', () => ctx.open('afspraken')),
+            tegel(d.mijn.afsprakenTeLaat, d.mijn.afsprakenTeLaat === 1 ? 'afspraak te laat' : 'afspraken te laat', () => ctx.open('afspraken'), d.mijn.afsprakenTeLaat ? 'let-op' : 'rustig'));
+        }
+
+        stilKaart.hidden = !d.stil.length;
+        stilTitel.textContent = `Meer dan ${Math.round(d.stilNaDagen / 7)} weken geen contact`;
+        leeg(stilVak, h('ul', { class: 'rij-lijst' }, d.stil.slice(0, 6).map((s) => h('li', {},
+          h('button', { type: 'button', class: 'rij-knop', onclick: () => ctx.open('registratie', { dossier: s.id }) },
+            h('span', { class: 'rij-titel' }, s.naam), h('small', {}, [dienstNaam(s.dienst_id) || activiteitNaam(s.hoofdactiviteit_id), s.kern].filter(Boolean).join(' · ')),
+            h('span', { class: 'datum-label' }, s.laatste ? `${Math.round(s.dagen / 7)} weken geleden` : 'nog geen contact'))))),
+        d.stil.length > 6 ? h('p', { class: 'stil' }, `En nog ${d.stil.length - 6} andere.`) : null,
+        h('p', { class: 'stil' }, 'Even bellen, of afsluiten als het klaar is.'));
 
         leeg(recentVak, d.recent.length ? h('ul', { class: 'rij-lijst' }, d.recent.map((r) => h('li', {},
           h('button', { type: 'button', class: 'rij-knop', onclick: () => ctx.open('registratie', { dossier: r.id }) },

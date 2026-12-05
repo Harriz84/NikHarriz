@@ -38,6 +38,18 @@
       "Mentale gezondheid",
       "Voorzieningen",
       "Anders"
+    ],
+    "onderwerpen": [
+      "Geld en administratie",
+      "Wonen",
+      "Gezondheid",
+      "Mentaal welbevinden",
+      "Relaties en gezin",
+      "Eenzaamheid en meedoen",
+      "Werk en dagbesteding",
+      "Opvoeden en opgroeien",
+      "Veiligheid",
+      "Zorgen voor een ander"
     ]
   },
   "hoofdactiviteiten": [
@@ -82,7 +94,8 @@
       "indicatoren": [
         "wachttijd",
         "ervaring_inwoner",
-        "ervaring_partner"
+        "ervaring_partner",
+        "resultaat"
       ]
     },
     {
@@ -91,7 +104,8 @@
       "indicatoren": [
         "verwijzingen",
         "netwerk",
-        "signalen"
+        "signalen",
+        "vragen"
       ]
     }
   ],

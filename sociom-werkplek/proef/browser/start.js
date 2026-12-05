@@ -237,7 +237,7 @@ async function vul(inrichting) {
   vullen = true;
   try {
     return await vulDemo({
-      inrichting, perMedewerker: 6, metBeheerder: true,
+      inrichting, perMedewerker: 10, metBeheerder: true,
       maakAccount: (gebruikersnaam, naam, rol) => Number(db.prepare(
         'INSERT INTO gebruikers(gebruikersnaam, naam, rol, wachtwoord, moet_wijzigen, aangemaakt) VALUES (?,?,?,?,0,?)')
         .run(gebruikersnaam, naam, rol, hash, new Date().toISOString()).lastInsertRowid),

@@ -157,7 +157,7 @@ export function toast(tekst, soort = '') {
 export const meldFout = (fout) => toast(fout?.message || 'Er ging iets mis.', 'fout');
 
 // Venster over het scherm heen. Sluit met Escape of een klik naast het venster.
-function dialoog(inhoud, { bijSluiten = () => {} } = {}) {
+export function dialoog(inhoud, { bijSluiten = () => {} } = {}) {
   const sluit = (waarde) => { document.removeEventListener('keydown', toets, true); vlak.remove(); bijSluiten(waarde); };
   const toets = (e) => { if (e.key === 'Escape') { e.stopPropagation(); sluit(false); } };
   const kaart = h('div', { class: 'dialoog', role: 'alertdialog', 'aria-modal': 'true' });
@@ -249,9 +249,12 @@ export const mijnActiviteiten = () => {
 export const euro = (bedrag) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(bedrag || 0);
 export const SOORT_LABEL = {
   gesprek: 'Gesprek', huisbezoek: 'Huisbezoek', telefonisch: 'Telefonisch', online: 'Online of bericht',
-  groepsactiviteit: 'Groepsactiviteit', ambulant: 'Ambulant', bijeenkomst: 'Bijeenkomst',
+  koppeling: 'Koppeling gemaakt',
+  groepsactiviteit: 'Groepsactiviteit', ambulant: 'Ambulant', bijeenkomst: 'Bijeenkomst', advies: 'Advies of ondersteuning',
   netwerkoverleg: 'Netwerkoverleg', casusoverleg: 'Casusoverleg',
 };
+export const RESULTAAT_LABEL = { bereikt: 'Bereikt', deels: 'Deels bereikt', niet: 'Niet bereikt' };
+export const VERVOLG_LABEL = { zelf: 'Kan zelf verder', netwerk: 'Met eigen netwerk', hulp: 'Met andere hulp', onbekend: 'Onbekend' };
 
 // "Wie doet het?" bij een afspraak: ik, de inwoner, een collega of iemand anders.
 export function wieKiezer(afspraak = {}, { metInwoner = true } = {}) {

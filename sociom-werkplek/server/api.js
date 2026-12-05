@@ -16,12 +16,19 @@ class Fout extends Error {
 }
 
 const SOORTEN = {
-  individueel: ['gesprek', 'huisbezoek', 'telefonisch', 'online'],
-  collectief: ['groepsactiviteit', 'ambulant', 'bijeenkomst'],
+  individueel: ['gesprek', 'huisbezoek', 'telefonisch', 'online', 'koppeling'],
+  collectief: ['groepsactiviteit', 'ambulant', 'bijeenkomst', 'advies'],
   overleg: ['netwerkoverleg', 'casusoverleg'],
 };
 const ALLE_SOORTEN = Object.values(SOORTEN).flat();
 const ROLLEN = ['medewerker', 'coordinator', 'beheerder'];
+// Bij afsluiten: twee korte vragen over de uitkomst. De waarden staan vast, zodat ze telbaar zijn.
+const RESULTATEN = ['bereikt', 'deels', 'niet'];
+const VERVOLGEN = ['zelf', 'netwerk', 'hulp', 'onbekend'];
+// Waar een vraag over kan gaan. Een organisatie kan de lijst in de inrichting vervangen.
+const ONDERWERPEN = ['Geld en administratie', 'Wonen', 'Gezondheid', 'Mentaal welbevinden', 'Relaties en gezin', 'Eenzaamheid en meedoen',
+  'Werk en dagbesteding', 'Opvoeden en opgroeien', 'Veiligheid', 'Zorgen voor een ander'];
+const STIL_NA_DAGEN = 28; // zo lang geen contact: het dossier komt op het Portal onder de aandacht
 
 const nu = () => new Date().toISOString();
 const vandaag = () => new Date().toLocaleDateString('sv-SE'); // JJJJ-MM-DD, lokale tijd
@@ -76,7 +83,7 @@ function maakApi({ db, kluis, live, config }) {
   const OPDRACHT_LEEG = {
     naam: '', opdrachtgever: '', jaar: new Date().getFullYear(), status: 'concept',
     bandbreedte_pct: 0, bandbreedte_basis: 'hoofdactiviteit',
-    kernen: [], doelgroepen: [], partners: [], signaalsoorten: [],
+    kernen: [], doelgroepen: [], partners: [], signaalsoorten: [], onderwerpen: ONDERWERPEN,
   };
   const opdracht = () => ({ ...OPDRACHT_LEEG, ...instelling('opdracht', {}) });
   const activiteitBestaat = (id) => !!q('SELECT 1 FROM hoofdactiviteiten WHERE id = ?').get(id);
@@ -136,8 +143,11 @@ function maakApi({ db, kluis, live, config }) {
     id: d.id, soort: d.soort, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id, team_id: d.team_id,
     naam: kluis.ontsleutel(d.naam_v),
     geboortejaar: d.geboortejaar, contact: kluis.ontsleutel(d.contact_v), vraag: kluis.ontsleutel(d.vraag_v),
+    doel: kluis.ontsleutel(d.doel_v), netwerk: kluis.ontsleutel(d.netwerk_v), letop: kluis.ontsleutel(d.letop_v),
+    onderwerpen: JSON.parse(d.onderwerpen || '[]'), meervoudig: !!d.meervoudig,
     kern: d.kern, doelgroep: d.doelgroep, verwezen_door: d.verwezen_door, eigenaar_id: d.eigenaar_id,
     status: d.status, aangemeld_op: d.aangemeld_op, afgesloten_op: d.afgesloten_op, afsluitreden: d.afsluitreden,
+    resultaat: d.resultaat, vervolg: d.vervolg,
     versie: d.versie, gewijzigd: d.gewijzigd,
   });
   const contactUit = (c) => ({
@@ -300,8 +310,26 @@ function maakApi({ db, kluis, live, config }) {
     const recent = g.rol === 'beheerder' ? [] : q(`SELECT d.* FROM dossiers d WHERE d.eigenaar_id = ? AND d.status <> 'afgesloten'
         ORDER BY d.gewijzigd DESC LIMIT 6`).all(g.id)
       .map((d) => ({ id: d.id, naam: kluis.ontsleutel(d.naam_v), soort: d.soort, kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id }));
+    // Lopende dossiers van mijzelf waar al een tijd geen contact is geweest: zo raakt niemand uit beeld.
+    const grens = new Date(Date.parse(vandaag()) - STIL_NA_DAGEN * 86400000).toISOString().slice(0, 10);
+    const stil = g.rol === 'beheerder' ? [] : q(`SELECT d.*, (SELECT MAX(datum) FROM contacten c WHERE c.dossier_id = d.id) laatste
+        FROM dossiers d WHERE d.eigenaar_id = ? AND d.soort = 'individueel' AND d.status = 'actief'
+        AND COALESCE((SELECT MAX(datum) FROM contacten c WHERE c.dossier_id = d.id), d.aangemeld_op) < ?
+        ORDER BY laatste LIMIT 50`).all(g.id, grens)
+      .map((d) => ({
+        id: d.id, naam: kluis.ontsleutel(d.naam_v), kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id,
+        laatste: d.laatste, dagen: Math.round((Date.parse(vandaag()) - Date.parse(d.laatste || d.aangemeld_op)) / 86400000),
+      }));
+    const maandag = new Date(Date.parse(vandaag()) - ((new Date(vandaag()).getDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+    const tel = (sql, ...p) => q(sql).get(...p).n;
+    const mijn = g.rol === 'beheerder' ? null : {
+      lopend: tel("SELECT COUNT(*) n FROM dossiers WHERE eigenaar_id = ? AND status <> 'afgesloten'", g.id),
+      contactenWeek: tel('SELECT COUNT(*) n FROM contacten WHERE auteur_id = ? AND datum >= ?', g.id, maandag),
+      afsprakenOpen: mijnAfspraken.length,
+      afsprakenTeLaat: mijnAfspraken.filter((a) => a.deadline && a.deadline < vandaag()).length,
+    };
     return {
-      afspraken: mijnAfspraken, wachtend, recent,
+      afspraken: mijnAfspraken, wachtend, recent, stil, mijn, stilNaDagen: STIL_NA_DAGEN,
       berichten: q(`SELECT b.id, b.titel, b.tekst, b.aangemaakt, u.naam auteur FROM berichten b JOIN gebruikers u ON u.id = b.auteur_id
         ORDER BY b.id DESC LIMIT 5`).all(),
       feed: q(`SELECT a.tijd, u.naam || ' ' || a.tekst tekst FROM activiteit a JOIN gebruikers u ON u.id = a.gebruiker_id
@@ -369,6 +397,11 @@ function maakApi({ db, kluis, live, config }) {
       geboortejaar: soort === 'individueel' ? geheel(b.geboortejaar, 1900, jaar, { naam: 'Geboortejaar' }) : null,
       contact: tekst(b.contact, 300),
       vraag: tekst(b.vraag, 4000),
+      doel: tekst(b.doel, 2000),
+      netwerk: tekst(b.netwerk, 2000),
+      letop: tekst(b.letop, 300),
+      onderwerpen: soort === 'individueel' ? lijst(b.onderwerpen).slice(0, 12) : [],
+      meervoudig: soort === 'individueel' && (b.meervoudig === true || b.meervoudig === 1 || b.meervoudig === '1') ? 1 : 0,
       kern: tekst(b.kern, 120),
       doelgroep: tekst(b.doelgroep, 120),
       verwezen_door: tekst(b.verwezen_door, 120),
@@ -381,9 +414,11 @@ function maakApi({ db, kluis, live, config }) {
     const d = leesDossier(ctx.body, ctx);
     if (d.aangemeld_op > vandaag()) throw new Fout(400, 'De datum van aanmelding kan niet in de toekomst liggen.');
     const t = nu();
-    const id = q(`INSERT INTO dossiers(soort, hoofdactiviteit_id, dienst_id, team_id, naam_v, geboortejaar, contact_v, vraag_v, kern, doelgroep, verwezen_door,
-        eigenaar_id, status, aangemeld_op, aangemaakt, gewijzigd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    const id = q(`INSERT INTO dossiers(soort, hoofdactiviteit_id, dienst_id, team_id, naam_v, geboortejaar, contact_v, vraag_v, doel_v, netwerk_v, letop_v,
+        onderwerpen, meervoudig, kern, doelgroep, verwezen_door,
+        eigenaar_id, status, aangemeld_op, aangemaakt, gewijzigd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(d.soort, d.hoofdactiviteit_id, d.dienst_id, d.team_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag),
+        kluis.versleutel(d.doel), kluis.versleutel(d.netwerk), kluis.versleutel(d.letop), JSON.stringify(d.onderwerpen), d.meervoudig,
         d.kern, d.doelgroep, d.verwezen_door, ctx.gebruiker.id, d.soort === 'collectief' ? 'actief' : 'aangemeld', d.aangemeld_op, t, t).lastInsertRowid;
     audit(ctx, 'dossier aangemaakt', 'dossier', Number(id));
     const nieuw = q('SELECT * FROM dossiers WHERE id = ?').get(id);
@@ -411,9 +446,11 @@ function maakApi({ db, kluis, live, config }) {
       if (!q("SELECT 1 FROM gebruikers WHERE id = ? AND actief = 1 AND rol <> 'beheerder'").get(nieuweEigenaar)) throw new Fout(400, 'Onbekende collega.');
       eigenaar = nieuweEigenaar;
     }
-    q(`UPDATE dossiers SET hoofdactiviteit_id = ?, dienst_id = ?, team_id = ?, naam_v = ?, geboortejaar = ?, contact_v = ?, vraag_v = ?, kern = ?, doelgroep = ?,
+    q(`UPDATE dossiers SET hoofdactiviteit_id = ?, dienst_id = ?, team_id = ?, naam_v = ?, geboortejaar = ?, contact_v = ?, vraag_v = ?,
+        doel_v = ?, netwerk_v = ?, letop_v = ?, onderwerpen = ?, meervoudig = ?, kern = ?, doelgroep = ?,
         verwezen_door = ?, aangemeld_op = ?, eigenaar_id = ?, versie = versie + 1, gewijzigd = ? WHERE id = ?`)
-      .run(d.hoofdactiviteit_id, d.dienst_id, d.team_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag), d.kern,
+      .run(d.hoofdactiviteit_id, d.dienst_id, d.team_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag),
+        kluis.versleutel(d.doel), kluis.versleutel(d.netwerk), kluis.versleutel(d.letop), JSON.stringify(d.onderwerpen), d.meervoudig, d.kern,
         d.doelgroep, d.verwezen_door, d.aangemeld_op, eigenaar, nu(), oud.id);
     audit(ctx, 'dossier gewijzigd', 'dossier', oud.id);
     const nieuw = q('SELECT * FROM dossiers WHERE id = ?').get(oud.id);
@@ -427,9 +464,11 @@ function maakApi({ db, kluis, live, config }) {
     const reden = tekst(ctx.body.reden, 200, { verplicht: true, naam: 'Reden van afsluiten' });
     const score = geheel(ctx.body.score, 1, 5, { naam: 'Score' });
     const ervaring = tekst(ctx.body.ervaring, 1000);
+    const resultaat = ctx.body.resultaat ? keuze(ctx.body.resultaat, RESULTATEN, 'Resultaat') : '';
+    const vervolg = ctx.body.vervolg ? keuze(ctx.body.vervolg, VERVOLGEN, 'Vervolg') : '';
     transactie(db, () => {
-      q(`UPDATE dossiers SET status = 'afgesloten', afgesloten_op = ?, afsluitreden = ?, versie = versie + 1, gewijzigd = ? WHERE id = ?`)
-        .run(vandaag(), reden, nu(), d.id);
+      q(`UPDATE dossiers SET status = 'afgesloten', afgesloten_op = ?, afsluitreden = ?, resultaat = ?, vervolg = ?, versie = versie + 1, gewijzigd = ? WHERE id = ?`)
+        .run(vandaag(), reden, resultaat, vervolg, nu(), d.id);
       // De ervaring wordt los van het dossier bewaard: wel bruikbaar voor de verantwoording, niet herleidbaar.
       if (score || ervaring) {
         q('INSERT INTO ervaringen(datum, soort, hoofdactiviteit_id, score, tekst, aangemaakt) VALUES (?,?,?,?,?,?)')
@@ -441,10 +480,31 @@ function maakApi({ db, kluis, live, config }) {
     return { ok: true };
   });
 
+  // Overdracht bij afwezigheid of vertrek: alle lopende dossiers en open afspraken van de ene collega naar de andere.
+  route('POST', '/api/overdracht', (ctx) => {
+    eisRol(ctx, 'coordinator');
+    const van = geheel(ctx.body.van, 1, 1e9, { naam: 'Van' });
+    const naar = geheel(ctx.body.naar, 1, 1e9, { naam: 'Naar' });
+    if (!van || !naar || van === naar) throw new Fout(400, 'Kies twee verschillende collega\'s.');
+    const ontvanger = q("SELECT id, naam, teams FROM gebruikers WHERE id = ? AND actief = 1 AND rol <> 'beheerder'").get(naar);
+    if (!ontvanger || !q('SELECT 1 FROM gebruikers WHERE id = ?').get(van)) throw new Fout(400, 'Onbekende collega.');
+    const metAfspraken = ctx.body.afspraken !== false;
+    const uitkomst = transactie(db, () => {
+      const dossiers = q("UPDATE dossiers SET eigenaar_id = ?, versie = versie + 1, gewijzigd = ? WHERE eigenaar_id = ? AND status <> 'afgesloten'")
+        .run(naar, nu(), van).changes;
+      const afspraken = metAfspraken
+        ? q("UPDATE afspraken SET eigenaar_id = ? WHERE eigenaar_id = ? AND status = 'open'").run(naar, van).changes : 0;
+      return { dossiers: Number(dossiers), afspraken: Number(afspraken) };
+    });
+    audit(ctx, 'dossiers overgedragen', 'gebruiker', van, `naar ${naar}: ${uitkomst.dossiers} dossiers, ${uitkomst.afspraken} afspraken`);
+    sein('dossier', { door: ctx.gebruiker, tekstRegel: `heeft ${uitkomst.dossiers} dossiers overgedragen aan ${ontvanger.naam}` });
+    return uitkomst;
+  });
+
   route('POST', '/api/dossiers/:id/heropenen', (ctx) => {
     const d = haalDossier(ctx, ctx.params.id);
     if (d.status !== 'afgesloten') throw new Fout(400, 'Dit dossier is niet afgesloten.');
-    q(`UPDATE dossiers SET status = 'actief', afgesloten_op = NULL, afsluitreden = '', versie = versie + 1, gewijzigd = ? WHERE id = ?`).run(nu(), d.id);
+    q(`UPDATE dossiers SET status = 'actief', afgesloten_op = NULL, afsluitreden = '', resultaat = '', vervolg = '', versie = versie + 1, gewijzigd = ? WHERE id = ?`).run(nu(), d.id);
     audit(ctx, 'dossier heropend', 'dossier', d.id);
     sein('dossier', { dossier: d, door: ctx.gebruiker });
     return { ok: true };
@@ -625,6 +685,7 @@ function maakApi({ db, kluis, live, config }) {
       doelgroepen: lijst(b.doelgroepen ?? oud.doelgroepen),
       partners: lijst(b.partners ?? oud.partners),
       signaalsoorten: lijst(b.signaalsoorten ?? oud.signaalsoorten),
+      onderwerpen: lijst(b.onderwerpen ?? oud.onderwerpen),
     };
   }
   function leesActiviteit(b) {

@@ -15,11 +15,11 @@ De opbouw volgt twee vragen, in deze volgorde.
 
 | App | Voor wie | Wat je ermee doet |
 |---|---|---|
-| Portal | iedereen | Startpunt: mijn openstaande afspraken, inwoners die wachten op een eerste contact, verder waar ik was, mededelingen, wie er online is. |
+| Portal | iedereen | Startpunt: mijn week in vier getallen, mijn openstaande afspraken, inwoners die wachten op een eerste contact, dossiers waar lang geen contact is geweest, verder waar ik was, mededelingen, wie er online is. |
 | Registratie | medewerkers, coördinatoren | Dossiers van inwoners en van groepen of activiteiten. Gespreksverslagen vastleggen, met de afspraken uit dat gesprek er direct bij. |
 | Afspraken | medewerkers, coördinatoren | Alle afspraken op één plek: te laat, vandaag, deze week, later. Afvinken, laten vervallen, losse afspraak toevoegen. |
 | Signalen | medewerkers, coördinatoren | Patronen die je in de wijk opvallen en ervaringen van inwoners en partners, zonder koppeling aan een persoon. |
-| Teams | iedereen (inrichten: coördinator, beheerder) | De teams met hun medewerkers, diensten en werkvoorraad, en de lijst van diensten. |
+| Teams | iedereen (inrichten: coördinator, beheerder) | De teams met hun medewerkers, diensten en werkvoorraad, en de lijst van diensten. De coördinator draagt hier bij vakantie, ziekte of vertrek alle dossiers van een collega in één keer over. |
 | Opdracht | iedereen (inrichten: coördinator) | Wat de opdrachtgever vraagt, de leverkalender, en per onderdeel waar je het vastlegt. |
 | Verantwoording | coördinatoren | De rapportage per hoofdactiviteit en periode, afdrukken als pdf en cijfers exporteren (csv). |
 | Beheer | beheerder | Accounts (maximaal 200), logboek en back-up. |
@@ -32,6 +32,24 @@ De indeling heeft drie lagen. Een **hoofdactiviteit** is waar de opdrachtgever v
 Een medewerker kiest bij een nieuw dossier alleen de dienst, en ziet daarbij alleen de diensten van het eigen team. De hoofdactiviteit en het team volgen daaruit. Zo hoeft niemand te weten hoe de beschikking is ingedeeld om goed te registreren, en telt elk dossier vanzelf onder de juiste hoofdactiviteit mee. Leveren meerdere teams dezelfde dienst en zit iemand in meer dan één daarvan, dan vraagt het formulier ook om het team.
 
 In de app Teams ziet iedereen de teams, hun diensten en wie er lid is. Van het eigen team (en als coördinator van alle teams) zie je ook de werkvoorraad: lopende dossiers, inwoners die wachten op een eerste contact, open afspraken en afspraken die te laat zijn. Coördinatoren en de beheerder maken teams en diensten aan en wijzigen ze. Een wijziging in de samenstelling van een team werkt direct door in wat iemand mag zien. Verhuist een dienst naar een andere hoofdactiviteit, dan verhuizen de dossiers van die dienst mee.
+
+### Wat je bij een inwoner vastlegt
+
+Verplicht zijn alleen de naam en de dienst. De rest is er om het werk en de verantwoording te helpen, en kost zo min mogelijk schrijfwerk:
+
+- **Waar gaat de vraag over?** Aantikken uit een lijst van onderwerpen (in te richten), met een vinkje als er meer tegelijk speelt. Hiermee worden aard en complexiteit van vragen telbaar.
+- **Wat wil de inwoner bereiken?** In eigen woorden. Bij het afsluiten vraagt het systeem of dat is gelukt en hoe de inwoner verdergaat: zelf, met het eigen netwerk of met andere hulp.
+- **Wie zijn er betrokken?** Familie, buren, huisarts of andere hulp.
+- **Let op.** Een geheugensteun die bovenaan het dossier staat, zoals "bel eerst" of "slechthorend".
+
+Een koppeling, bijvoorbeeld van een vrijwilliger aan een organisatie of van een maatje aan een inwoner, leg je vast als soort contact en telt apart mee. Een organisatie of initiatief dat je ondersteunt, registreer je als "groep, activiteit of organisatie".
+
+### Hulp bij het dagelijks werk
+
+- **Verslag schrijven.** De knop "Opbouw invoegen" zet kopjes neer om onder te schrijven. Tekst die nog niet is opgeslagen blijft staan als je wegklikt, en verdwijnt bij het sluiten van het tabblad; er blijft niets achter op de computer.
+- **Snel zoeken.** Met Ctrl + K of het vergrootglas in de taakbalk ga je vanaf elke plek naar een dossier.
+- **Niemand uit beeld.** Lopende dossiers waar vier weken geen contact is geweest, komen op het Portal te staan.
+- **Overdragen.** Eén dossier draag je over in het dossier zelf; de coördinator draagt alles van een collega in één keer over in de app Teams.
 
 ### Afspraken
 
@@ -51,7 +69,9 @@ De verantwoording is opgebouwd uit vaste bouwstenen. In de inrichting bepaal je 
 | `verwijzingen` | "Verwezen door" bij de aanmelding en "doorverwezen naar" bij een gesprek. |
 | `netwerk` | Contacten van de soort netwerkoverleg of casusoverleg. |
 | `signalen` | De app Signalen. |
-| `output` | Aantal en soort activiteiten. |
+| `vragen` | Onderwerpen en het vinkje "meer tegelijk" bij nieuwe aanmeldingen. |
+| `resultaat` | Bij afsluiten: doel bereikt, hoe verder en de reden van afsluiten. |
+| `output` | Aantal en soort activiteiten, en het aantal koppelingen. |
 
 Rapportages bevatten alleen opgetelde gegevens. Aantallen kleiner dan 5 worden als `<5` getoond, ook in de export, zodat niemand herleidbaar is.
 
@@ -72,7 +92,7 @@ Wat is ingebouwd:
 
 - **Geen internet.** De server antwoordt alleen op verzoeken uit interne netwerken (instelbaar). De pagina's laden niets van buiten: geen externe lettertypen, scripts of meetdiensten.
 - **Geen afhankelijkheden.** Het systeem gebruikt uitsluitend wat in Node.js zit. Er worden geen pakketten van derden geïnstalleerd, dus daar kan ook geen kwetsbaarheid in zitten.
-- **Versleutelde opslag van gevoelige velden.** Naam, contactgegevens, hulpvraag, verslagen en afspraken staan versleuteld in de database (AES-256-GCM). De sleutel staat in een apart bestand, los van de database en de back-ups.
+- **Versleutelde opslag van gevoelige velden.** Naam, contactgegevens, hulpvraag, doel, betrokkenen, geheugensteun, verslagen en afspraken staan versleuteld in de database (AES-256-GCM). De sleutel staat in een apart bestand, los van de database en de back-ups.
 - **Versleutelde verbinding.** Met een eigen certificaat draait de werkplek over https.
 - **Inloggen.** Wachtwoorden van minimaal 12 tekens, opgeslagen met scrypt. Een nieuw account krijgt een tijdelijk wachtwoord dat bij de eerste keer inloggen moet worden gewijzigd. Na 5 mislukte pogingen is het account 15 minuten geblokkeerd. Een sessie verloopt na 30 minuten inactiviteit.
 - **Rollen en teams.** Een medewerker ziet zijn eigen dossiers en die van de teams waarin hij zit. Een coördinator ziet alles en kan exporteren. De beheerder beheert accounts en ziet geen dossiers.

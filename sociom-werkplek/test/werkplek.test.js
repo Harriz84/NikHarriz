@@ -301,3 +301,69 @@ test('teams en diensten: registreren per dienst, toegang per team, wisselen gaat
   assert.ok(uit.diensten.some((d) => d.naam === 'Spreekuur' && d.hoofdactiviteit === 'A'));
   assert.ok(uit.teams.some((t) => t.naam === 'Team Spreekuur' && t.diensten.includes('Spreekuur')));
 });
+
+test('vraag, doel en resultaat: telbaar in de verantwoording, versleuteld in de database', async () => {
+  const c = await sessie('coordinator');
+  const dienst = (await c('GET', '/api/teams')).data.diensten.find((d) => d.naam === 'Spreekuur').id;
+  const ids = [];
+  for (let n = 0; n < 6; n++) {
+    const r = await c('POST', '/api/dossiers', {
+      soort: 'individueel', naam: `Vraag Steller ${n}`, dienst_id: dienst, aangemeld_op: dag(3),
+      onderwerpen: n < 5 ? ['Wonen', 'Geld en administratie'] : ['Wonen'], meervoudig: n < 5,
+      doel: 'Geheim doel van de inwoner', netwerk: 'Geheime buurvrouw helpt', letop: 'Geheime hond in huis',
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.dossier.onderwerpen, n < 5 ? ['Wonen', 'Geld en administratie'] : ['Wonen']);
+    ids.push(r.data.dossier.id);
+  }
+  // Doel, betrokkenen en geheugensteun staan niet leesbaar in de database.
+  const rij = s.db.prepare('SELECT doel_v, netwerk_v, letop_v FROM dossiers WHERE id = ?').get(ids[0]);
+  assert.ok(!Object.values(rij).some((v) => v.includes('Geheim')));
+  assert.equal((await c('GET', `/api/dossiers/${ids[0]}`)).data.dossier.letop, 'Geheime hond in huis');
+
+  // Een koppeling telt apart mee; afsluiten legt het resultaat vast.
+  await c('POST', `/api/dossiers/${ids[0]}/contacten`, { datum: dag(1), soort: 'koppeling', verslag: 'Gekoppeld aan een organisatie.' });
+  assert.equal((await c('POST', `/api/dossiers/${ids[0]}/afsluiten`, { reden: 'Ondersteuning afgerond', resultaat: 'onzin' })).status, 400);
+  for (const id of ids.slice(0, 5)) {
+    assert.equal((await c('POST', `/api/dossiers/${id}/afsluiten`, { reden: 'Ondersteuning afgerond', resultaat: 'bereikt', vervolg: 'zelf' })).status, 200);
+  }
+  const A = s.db.prepare("SELECT id FROM hoofdactiviteiten WHERE naam = 'A'").get().id;
+  const rapport = (await c('GET', `/api/rapportage?van=${dag(30)}&tot=${dag(0)}`)).data.rapport.find((r) => r.id === A);
+  assert.equal(rapport.vragen.perOnderwerp.find((r) => r.naam === 'Geld en administratie').n, 5);
+  assert.equal(rapport.vragen.meervoudig.n, 5);
+  assert.equal(rapport.resultaat.perResultaat.find((r) => r.naam === 'Doel bereikt').n, 5);
+  assert.equal(rapport.resultaat.bereiktPct, 100);
+  assert.equal(rapport.output.koppelingen, 1);
+  const csv = await c('GET', `/api/export.csv?van=${dag(30)}&tot=${dag(0)}`);
+  assert.ok(String(csv.tekst ?? csv.data).includes('Onderwerp van de vraag'));
+
+  // Heropenen wist het resultaat weer.
+  await c('POST', `/api/dossiers/${ids[1]}/heropenen`);
+  assert.equal((await c('GET', `/api/dossiers/${ids[1]}`)).data.dossier.resultaat, '');
+});
+
+test('lang geen contact op het Portal en overdracht van alle dossiers aan een collega', async () => {
+  const c = await sessie('coordinator');
+  const bas = await sessie('bas');
+  const anna = await sessie('anna');
+  const basId = s.db.prepare("SELECT id FROM gebruikers WHERE gebruikersnaam = 'bas'").get().id;
+  const annaId = s.db.prepare("SELECT id FROM gebruikers WHERE gebruikersnaam = 'anna'").get().id;
+  const eigen = (await bas('GET', '/api/dossiers?mijn=1')).data.dossiers;
+  assert.ok(eigen.length > 0);
+  // Een lopend dossier van Bas met een laatste contact van zes weken geleden komt onder de aandacht.
+  const stilId = eigen[0].id;
+  s.db.prepare("UPDATE dossiers SET status = 'actief', aangemeld_op = ? WHERE id = ?").run(dag(60), stilId);
+  s.db.prepare('DELETE FROM contacten WHERE dossier_id = ?').run(stilId);
+  s.db.prepare("INSERT INTO contacten(dossier_id, datum, soort, auteur_id, aangemaakt, gewijzigd) VALUES (?,?,?,?,?,?)").run(stilId, dag(42), 'gesprek', basId, '', '');
+  const start = (await bas('GET', '/api/start')).data;
+  assert.ok(start.stil.some((d) => d.id === stilId && d.dagen === 42));
+  assert.equal(start.mijn.lopend, eigen.length);
+
+  // Alleen de coördinator draagt in één keer over.
+  assert.equal((await bas('POST', '/api/overdracht', { van: basId, naar: annaId })).status, 403);
+  const uit = await c('POST', '/api/overdracht', { van: basId, naar: annaId });
+  assert.equal(uit.status, 200);
+  assert.equal(uit.data.dossiers, eigen.length);
+  assert.equal((await bas('GET', '/api/dossiers?mijn=1')).data.dossiers.length, 0);
+  assert.equal((await anna('GET', `/api/dossiers/${stilId}`)).status, 200);
+});

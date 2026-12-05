@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS dossiers(
   geboortejaar INTEGER,
   contact_v TEXT NOT NULL DEFAULT '',
   vraag_v TEXT NOT NULL DEFAULT '',
+  doel_v TEXT NOT NULL DEFAULT '',        -- wat wil de inwoner bereiken?
+  netwerk_v TEXT NOT NULL DEFAULT '',     -- wie zijn er betrokken (familie, huisarts, andere hulp)?
+  letop_v TEXT NOT NULL DEFAULT '',       -- geheugensteun bovenaan het dossier
+  onderwerpen TEXT NOT NULL DEFAULT '[]', -- waar gaat de vraag over (leefgebieden)
+  meervoudig INTEGER NOT NULL DEFAULT 0,  -- spelen er meerdere dingen tegelijk?
   kern TEXT NOT NULL DEFAULT '',
   doelgroep TEXT NOT NULL DEFAULT '',
   verwezen_door TEXT NOT NULL DEFAULT '',
@@ -102,6 +107,8 @@ CREATE TABLE IF NOT EXISTS dossiers(
   aangemeld_op TEXT NOT NULL,
   afgesloten_op TEXT,
   afsluitreden TEXT NOT NULL DEFAULT '',
+  resultaat TEXT NOT NULL DEFAULT '',     -- bij afsluiten: is het doel bereikt?
+  vervolg TEXT NOT NULL DEFAULT '',       -- bij afsluiten: hoe gaat de inwoner verder?
   versie INTEGER NOT NULL DEFAULT 1,
   aangemaakt TEXT NOT NULL,
   gewijzigd TEXT NOT NULL
@@ -200,7 +207,25 @@ function openDatabase(dataMap) {
   const db = new DatabaseSync(path.join(dataMap, 'werkplek.db'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  werkBij(db);
   return db;
+}
+
+// Een database van een eerdere versie krijgt de kolommen die er later bij zijn gekomen.
+const LATER_TOEGEVOEGD = {
+  dossiers: {
+    doel_v: "TEXT NOT NULL DEFAULT ''", netwerk_v: "TEXT NOT NULL DEFAULT ''", letop_v: "TEXT NOT NULL DEFAULT ''",
+    onderwerpen: "TEXT NOT NULL DEFAULT '[]'", meervoudig: 'INTEGER NOT NULL DEFAULT 0',
+    resultaat: "TEXT NOT NULL DEFAULT ''", vervolg: "TEXT NOT NULL DEFAULT ''",
+  },
+};
+function werkBij(db) {
+  for (const [tabel, kolommen] of Object.entries(LATER_TOEGEVOEGD)) {
+    const aanwezig = new Set(db.prepare(`PRAGMA table_info(${tabel})`).all().map((k) => k.name));
+    for (const [kolom, soort] of Object.entries(kolommen)) {
+      if (!aanwezig.has(kolom)) db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} ${soort}`);
+    }
+  }
 }
 
 // Voert een reeks wijzigingen uit als één geheel: alles of niets.
@@ -216,4 +241,4 @@ function transactie(db, werk) {
   }
 }
 
-module.exports = { openDatabase, transactie, SCHEMA };
+module.exports = { openDatabase, transactie, werkBij, SCHEMA };

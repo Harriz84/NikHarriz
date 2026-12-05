@@ -397,3 +397,31 @@ input[type=file] { max-width: 100%; }
   .blok, .signaal, .cijfer { break-inside: avoid; }
   .cijfer, .balk { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ---------- Dossier: geheugensteun, onderwerpen, doel ---------- */
+.let-op { margin: 0 0 .45rem; padding: .45rem .7rem; background: var(--oranje-10); border-left: 4px solid var(--oranje); border-radius: 0 10px 10px 0; font-size: .92rem; }
+.dossier-extra { margin: 0 0 .25rem; font-size: .92rem; white-space: pre-line; }
+.labels.onderwerpen { margin: 0 0 .4rem; }
+.label.zacht { background: #fff; border-style: dashed; }
+.kies-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .1rem 0 .35rem; }
+.kies-chip { padding: .32rem .7rem; min-height: 34px; border: 1px solid var(--lijn); border-radius: 3px 12px 12px 12px; background: #fff; color: var(--inkt); font: inherit; font-size: .88rem; cursor: pointer; }
+.kies-chip:hover { border-color: var(--blauw); }
+.kies-chip.aan { background: var(--blauw-donker); border-color: var(--blauw-donker); color: #fff; font-weight: 600; }
+.veld-label-rij { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.concept-melding { margin: 0 0 .5rem; padding: .4rem .7rem; background: var(--groen-10); border-left: 4px solid var(--groen); border-radius: 0 10px 10px 0; font-size: .88rem; }
+
+/* ---------- Portal: mijn week ---------- */
+.mijn-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; }
+.mijn-week[hidden] { display: none; }
+.week-tegel { display: flex; align-items: baseline; gap: .55rem; padding: .6rem .9rem; border: 1px solid var(--lijn); border-radius: var(--hoek); background: #fff; color: var(--inkt); font: inherit; text-align: left; cursor: pointer; }
+.week-tegel:hover { border-color: var(--blauw); }
+.week-tegel strong { font-family: var(--titel); font-size: 1.5rem; line-height: 1.1; color: var(--blauw-diep); font-variant-numeric: tabular-nums; }
+.week-tegel span { font-size: .86rem; font-weight: 600; }
+.week-tegel.let-op { background: var(--oranje-10); border-color: #F5C3A8; }
+.week-tegel.let-op strong { color: var(--oranje-donker); }
+
+/* ---------- Snel zoeken ---------- */
+.taak-zoek { display: inline-grid; place-items: center; width: 34px; height: 32px; flex: none; border: 0; border-radius: 3px 10px 10px 10px; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; }
+.taak-zoek:hover { background: rgba(255,255,255,.24); }
+#snelzoek { width: 100%; margin: .2rem 0 .6rem; }
+.snelzoek-lijst { min-height: 3rem; }

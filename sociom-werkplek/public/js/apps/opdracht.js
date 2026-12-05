@@ -11,7 +11,9 @@ export const HOE = {
   verwijzingen: '"Verwezen door" bij de aanmelding en "Doorverwezen naar" bij een gesprek.',
   netwerk: 'Leg een netwerkoverleg of casusoverleg vast als soort contact.',
   signalen: 'Via de app Signalen: het patroon, de plek, onze actie en wat er nodig is.',
-  output: 'Telt vanzelf: alle vastgelegde gesprekken en activiteiten.',
+  vragen: 'Tik bij een aanmelding aan waar de vraag over gaat, en of er meer tegelijk speelt.',
+  resultaat: 'Bij het afsluiten van een dossier: is het doel bereikt en hoe gaat de inwoner verder?',
+  output: 'Telt vanzelf: alle vastgelegde gesprekken en activiteiten. Een koppeling (bijvoorbeeld vrijwilliger en organisatie) leg je vast als soort contact.',
 };
 
 const kwartaalVanVandaag = () => `K${Math.floor(new Date().getMonth() / 3) + 1}`;
@@ -149,6 +151,7 @@ export default {
       const doelgroepen = lijstVeld(o.doelgroepen);
       const partners = lijstVeld(o.partners);
       const signaalsoorten = lijstVeld(o.signaalsoorten);
+      const onderwerpen = lijstVeld(o.onderwerpen || []);
       const regels = (t) => t.value.split('\n').map((s) => s.trim()).filter(Boolean);
       const bestand = h('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'Inrichtingsbestand kiezen' });
 
@@ -196,6 +199,7 @@ export default {
             data = await api('/api/opdracht', { methode: 'PUT', body: {
               naam: naam.value, opdrachtgever: gever.value, jaar: jaar.value, status: status.value, bandbreedte_pct: pct.value, bandbreedte_basis: basis.value,
               kernen: regels(kernen), doelgroepen: regels(doelgroepen), partners: regels(partners), signaalsoorten: regels(signaalsoorten),
+              onderwerpen: regels(onderwerpen),
             } });
             toast('Opgeslagen');
             teken();
@@ -205,7 +209,8 @@ export default {
           h('div', { class: 'veld-rij' }, veld('Naam van de opdracht', naam), veld('Opdrachtgever', gever)),
           h('div', { class: 'veld-rij' }, veld('Jaar', jaar), veld('Status', status), veld('Schuifruimte (%)', pct), veld('Schuifruimte geldt', basis)),
           h('div', { class: 'veld-rij' }, veld('Kernen', kernen, 'Eén per regel'), veld('Doelgroepen', doelgroepen, 'Eén per regel'),
-            veld('Partners', partners, 'Eén per regel'), veld('Soorten signalen', signaalsoorten, 'Eén per regel')),
+            veld('Partners', partners, 'Eén per regel'), veld('Soorten signalen', signaalsoorten, 'Eén per regel'),
+            veld('Onderwerpen van vragen', onderwerpen, 'Eén per regel. Medewerkers tikken deze aan bij een aanmelding.')),
           knop('Opslaan', null, { soort: 'primair', type: 'submit' })),
         h('section', { class: 'paneel' }, h('h3', {}, 'Hoofdactiviteiten'),
           data.hoofdactiviteiten.map(activiteitRij), h('h4', {}, 'Nieuwe hoofdactiviteit'), activiteitRij(null)));

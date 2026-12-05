@@ -15,8 +15,12 @@ const INDICATOREN = {
   verwijzingen: 'Verwijzingen van en naar partners',
   netwerk: 'Deelname aan netwerken en casusoverleg',
   signalen: 'Signalen: trends en knelpunten',
+  vragen: 'Vragen van inwoners: onderwerp en complexiteit',
+  resultaat: 'Resultaat bij afsluiten: doel bereikt en hoe verder',
   output: 'Activiteiten: aantal en aard',
 };
+const RESULTAAT_LABEL = { bereikt: 'Doel bereikt', deels: 'Doel deels bereikt', niet: 'Doel niet bereikt' };
+const VERVOLG_LABEL = { zelf: 'Kan zelf verder', netwerk: 'Verder met eigen netwerk', hulp: 'Verder met andere hulp', onbekend: 'Onbekend' };
 
 // Kleine aantallen (1 t/m kleinGetal-1) worden niet getoond. Blijft er dan precies één cel
 // verborgen, dan is die terug te rekenen uit het totaal; daarom verbergen we in dat geval
@@ -115,6 +119,26 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
       `SELECT aard naam, COUNT(*) n FROM signalen WHERE hoofdactiviteit_id = ? AND datum BETWEEN ? AND ?
        GROUP BY aard ORDER BY n DESC, naam`, id, van, tot).map((r) => ({ naam: leeg(r.naam), n: r.n }));
 
+    // Vragen: waar gaan nieuwe aanmeldingen over, en hoe vaak speelt er meer tegelijk?
+    const nieuweVragen = alle(
+      `SELECT onderwerpen, meervoudig FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND aangemeld_op BETWEEN ? AND ?`, id, van, tot);
+    const perOnderwerp = new Map();
+    for (const v of nieuweVragen) for (const o of JSON.parse(v.onderwerpen || '[]')) perOnderwerp.set(o, (perOnderwerp.get(o) || 0) + 1);
+    const metOnderwerp = nieuweVragen.filter((v) => v.onderwerpen && v.onderwerpen !== '[]').length;
+    const meervoudig = nieuweVragen.filter((v) => v.meervoudig).length;
+
+    // Resultaat: wat leverde de ondersteuning op bij de dossiers die in deze periode zijn afgesloten?
+    const afgeslotenRijen = alle(
+      `SELECT resultaat, vervolg, afsluitreden FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND afgesloten_op BETWEEN ? AND ?`, id, van, tot);
+    const verdeel = (veld, labels) => {
+      const telling = new Map();
+      for (const r of afgeslotenRijen) if (r[veld]) telling.set(r[veld], (telling.get(r[veld]) || 0) + 1);
+      const volgorde = labels ? Object.keys(labels) : [...telling.keys()].sort((a, b) => telling.get(b) - telling.get(a) || a.localeCompare(b));
+      return onderdruk(volgorde.filter((k) => telling.has(k)).map((k) => ({ naam: labels ? labels[k] : k, n: telling.get(k) })), kleinGetal);
+    };
+    const metResultaat = afgeslotenRijen.filter((r) => r.resultaat).length;
+    const bereikt = afgeslotenRijen.filter((r) => r.resultaat === 'bereikt' || r.resultaat === 'deels').length;
+
     // Output
     const perSoort = alle(
       `SELECT c.soort naam, COUNT(*) n FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
@@ -158,10 +182,27 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
       },
       netwerk: { netwerkoverleg: overlegAantal('netwerkoverleg'), casusoverleg: overlegAantal('casusoverleg') },
       signalen: { aantal: signalen.length, perAard, items: signalen },
+      vragen: {
+        nieuw: getal(nieuweVragen.length, kleinGetal),
+        metOnderwerp,
+        perOnderwerp: onderdruk([...perOnderwerp].map(([naam, n]) => ({ naam, n })).sort((a, b) => b.n - a.n || a.naam.localeCompare(b.naam)), kleinGetal),
+        meervoudig: getal(meervoudig, kleinGetal),
+        meervoudigPct: nieuweVragen.length >= kleinGetal && !(meervoudig > 0 && meervoudig < kleinGetal) ? Math.round(meervoudig / nieuweVragen.length * 100) : null,
+      },
+      resultaat: {
+        afgesloten: getal(afgeslotenRijen.length, kleinGetal),
+        metResultaat,
+        perResultaat: verdeel('resultaat', RESULTAAT_LABEL),
+        perVervolg: verdeel('vervolg', VERVOLG_LABEL),
+        perReden: verdeel('afsluitreden', null),
+        bereiktPct: metResultaat >= kleinGetal && !(bereikt > 0 && bereikt < kleinGetal) && !(metResultaat - bereikt > 0 && metResultaat - bereikt < kleinGetal)
+          ? Math.round(bereikt / metResultaat * 100) : null,
+      },
       output: {
         perSoort,
         perDienst: contactenPerDienst,
         contacten: som(perSoort),
+        koppelingen: (perSoort.find((r) => r.naam === 'koppeling') || { n: 0 }).n,
         nieuw: getal(tel(`SELECT COUNT(*) n FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND aangemeld_op BETWEEN ? AND ?`), kleinGetal),
         afgesloten: getal(tel(`SELECT COUNT(*) n FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND afgesloten_op BETWEEN ? AND ?`), kleinGetal),
         afsprakenGemaakt: afspraken.gemaakt,
@@ -201,8 +242,18 @@ function naarCsv(rapport, { van, tot, kleinGetal = 5 }) {
     rij('Samenwerking', 'Casusoverleg', 'Aantal', h.netwerk.casusoverleg);
     rij('Signalering', 'Signalen', 'Totaal', h.signalen.aantal);
     h.signalen.perAard.forEach((r) => rij('Signalering', 'Signalen', `Aard: ${r.naam}`, r.n));
+    rij('Vragen', 'Nieuwe aanmeldingen', 'Totaal', w(h.vragen.nieuw));
+    h.vragen.perOnderwerp.forEach((r) => rij('Vragen', 'Onderwerp van de vraag', r.naam, w(r)));
+    rij('Vragen', 'Meervoudige vragen', 'Aantal', w(h.vragen.meervoudig));
+    rij('Vragen', 'Meervoudige vragen', 'Percentage', h.vragen.meervoudigPct);
+    rij('Resultaat', 'Afgesloten', 'Totaal', w(h.resultaat.afgesloten));
+    h.resultaat.perResultaat.forEach((r) => rij('Resultaat', 'Doel van de inwoner', r.naam, w(r)));
+    rij('Resultaat', 'Doel geheel of deels bereikt', 'Percentage', h.resultaat.bereiktPct);
+    h.resultaat.perVervolg.forEach((r) => rij('Resultaat', 'Hoe verder', r.naam, w(r)));
+    h.resultaat.perReden.forEach((r) => rij('Resultaat', 'Reden van afsluiten', r.naam, w(r)));
     h.output.perSoort.forEach((r) => rij('Output', 'Contactmomenten en activiteiten', r.naam, r.n));
     h.output.perDienst.forEach((r) => rij('Output', 'Contactmomenten en activiteiten', `Dienst: ${r.naam}`, r.n));
+    rij('Output', 'Koppelingen gemaakt', '', h.output.koppelingen);
     rij('Output', 'Nieuwe aanmeldingen', '', w(h.output.nieuw));
     rij('Output', 'Afgesloten', '', w(h.output.afgesloten));
     if (h.voortgang.besteding !== null && h.voortgang.besteding !== undefined) {

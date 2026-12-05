@@ -25,6 +25,9 @@ const SIGNALEN = [
   ['Meer jongeren op straat in de avond, ze geven aan dat er weinig te doen is.', 'Vaker aanwezig zijn op vrijdagavond en activiteiten met hen bedenken.', ''],
   ['Mantelzorgers melden zich laat, vaak pas als het echt niet meer gaat.', 'Huisartsen vragen eerder te verwijzen.', 'Aandacht voor vroege verwijzing in het overleg met de zorg.'],
 ];
+const DOELEN = ['Weer overzicht over de post en de rekeningen.', 'Vaker onder de mensen komen.', 'Weten bij wie ik terechtkan als het niet gaat.', 'Zelf de afspraken kunnen regelen.', 'Iets omhanden hebben in de week.'];
+const BETROKKENEN = ['Dochter helpt met de post. Huisarts is op de hoogte.', 'Buurvrouw kijkt af en toe binnen.', 'Begeleider van de woningcorporatie denkt mee.', 'Broer woont in de buurt, contact is wisselend.'];
+const LETOP = ['Bel eerst, doet niet open voor onbekenden.', 'Slechthorend: rustig en duidelijk praten.', 'Hond in huis.', 'Liever afspreken in de ochtend.'];
 const CITATEN = ['Fijn dat er iemand echt even de tijd nam.', 'Ik weet nu waar ik terechtkan.', 'Het duurde even voor ik iemand sprak, daarna ging het snel.', 'Ik sta er minder alleen voor.'];
 
 // opties:
@@ -51,6 +54,8 @@ async function vulDemo({ inrichting, maakAccount, sessie, metBeheerder = true, p
   const doelgroepen = opdracht.doelgroepen.length ? opdracht.doelgroepen : [''];
   const partners = opdracht.partners.length ? opdracht.partners : ['Partner'];
   const signaalsoorten = opdracht.signaalsoorten.length ? opdracht.signaalsoorten : [''];
+  const onderwerpen = opdracht.onderwerpen || [];
+  const enkele = (lijst, aantal) => [...new Set(Array.from({ length: aantal }, () => kies(lijst)))];
 
   // Twee medewerkers per team.
   const medewerkers = [];
@@ -81,6 +86,11 @@ async function vulDemo({ inrichting, maakAccount, sessie, metBeheerder = true, p
         soort: 'individueel', dienst_id: kies(diensten).id, naam: `${kies(INWONERS_VOOR)} ${kies(INWONERS_ACHTER)}`, kern: kies(kernen),
         doelgroep: kies(doelgroepen), verwezen_door: kans() < 0.6 ? kies(partners) : kies(['Zelf gemeld', 'Familie of bekenden']), aangemeld_op: dag(aangemeld), vraag: kies(VRAGEN),
         geboortejaar: tussen(1940, 2008),
+        ...(() => {
+          const gekozen = onderwerpen.length && kans() < 0.9 ? enkele(onderwerpen, tussen(1, 3)) : [];
+          return { onderwerpen: gekozen, meervoudig: gekozen.length > 1 && kans() < 0.8 };
+        })(),
+        doel: kans() < 0.7 ? kies(DOELEN) : '', netwerk: kans() < 0.4 ? kies(BETROKKENEN) : '', letop: kans() < 0.2 ? kies(LETOP) : '',
       });
       teller++;
       if (aangemeld < 12 && kans() < 0.4) continue; // wacht nog op eerste contact
@@ -88,14 +98,17 @@ async function vulDemo({ inrichting, maakAccount, sessie, metBeheerder = true, p
       const aantal = tussen(1, 5);
       for (let c = 0; c < aantal && moment >= 0; c++) {
         await roep('POST', `/api/dossiers/${dossier.id}/contacten`, {
-          datum: dag(moment), soort: kies(['gesprek', 'gesprek', 'huisbezoek', 'telefonisch', c > 1 ? 'casusoverleg' : 'gesprek']), duur_min: kies([15, 30, 45, 60]),
+          datum: dag(moment), soort: kies(['gesprek', 'gesprek', 'huisbezoek', 'telefonisch', c > 1 ? 'casusoverleg' : 'gesprek', c > 0 ? 'koppeling' : 'gesprek']), duur_min: kies([15, 30, 45, 60]),
           verslag: kies(VERSLAGEN), doorverwezen_naar: kans() < 0.15 ? kies(partners) : '',
           afspraken: kans() < 0.7 ? [{ tekst: kies(AFSPRAKEN), deadline: dag(moment - tussen(3, 21)), ...(kans() < 0.4 ? { wie_extern: 'Inwoner' } : {}) }] : [],
         });
         moment -= tussen(5, 25);
       }
-      if (aantal >= 3 && kans() < 0.45) {
-        await roep('POST', `/api/dossiers/${dossier.id}/afsluiten`, { reden: kies(['Vraag beantwoord', 'Doel bereikt', 'Overgedragen aan partner']), score: tussen(3, 5), ervaring: kans() < 0.5 ? kies(CITATEN) : '' });
+      if (aantal >= 3 && kans() < 0.55) {
+        await roep('POST', `/api/dossiers/${dossier.id}/afsluiten`, {
+          reden: kies(['Ondersteuning afgerond', 'Ondersteuning afgerond', 'Overgedragen aan partner', 'Inwoner is gestopt']), score: tussen(3, 5), ervaring: kans() < 0.5 ? kies(CITATEN) : '',
+          resultaat: kies(['bereikt', 'bereikt', 'bereikt', 'deels', 'deels', 'niet']), vervolg: kies(['zelf', 'zelf', 'netwerk', 'hulp', 'onbekend']),
+        });
       }
     }
     // Groepen en activiteiten.

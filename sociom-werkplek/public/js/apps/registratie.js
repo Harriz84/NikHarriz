@@ -1,8 +1,13 @@
 // Registratie: dossiers van inwoners en groepen, gespreksverslagen en de afspraken die daarin gemaakt worden.
 import {
-  SOORT_LABEL, activiteitNaam, api, bevestig, collegaNaam, datumNL, dagenTot, deadlineTekst, dienstNaam, h, icoon, keuzeknoppen, kies, knop, leeg,
-  meldFout, metSuggesties, mijnDiensten, staat, teamNaam, teamsVoorDienst, toast, vandaag, veld, wieKiezer, wieTekst,
+  RESULTAAT_LABEL, SOORT_LABEL, VERVOLG_LABEL, activiteitNaam, api, bevestig, collegaNaam, datumNL, dagenTot, deadlineTekst, dienstNaam, h, icoon,
+  keuzeknoppen, kies, knop, leeg, meldFout, metSuggesties, mijnDiensten, staat, teamNaam, teamsVoorDienst, toast, vandaag, veld, wieKiezer, wieTekst,
 } from '../kern.js';
+
+// Concepten van verslagen die nog niet zijn opgeslagen. Ze staan alleen in het geheugen van dit tabblad:
+// wie per ongeluk wegklikt is zijn tekst niet kwijt, en er blijft niets achter op de computer.
+const concepten = new Map();
+const OPBOUW = { individueel: 'Besproken: \n\nWat viel op: \n\nVervolg: ', collectief: 'Wat is er gedaan: \n\nWat viel op: \n\nVervolg: ' };
 
 const STATUS_LABEL = { aangemeld: 'Aangemeld', actief: 'Lopend', afgesloten: 'Afgesloten' };
 
@@ -130,10 +135,17 @@ export default {
             d.kern ? h('span', { class: 'label' }, d.kern) : null,
             d.doelgroep ? h('span', { class: 'label' }, d.doelgroep) : null,
             h('span', { class: 'label' }, `Van: ${collegaNaam(d.eigenaar_id)}`)),
+          d.letop ? h('p', { class: 'let-op' }, h('strong', {}, 'Let op: '), d.letop) : null,
           d.vraag ? h('p', { class: 'dossier-vraag' }, d.vraag) : null,
+          d.onderwerpen.length || d.meervoudig ? h('div', { class: 'labels onderwerpen' },
+            d.onderwerpen.map((o) => h('span', { class: 'label zacht' }, o)),
+            d.meervoudig ? h('span', { class: 'label oranje', title: 'Er speelt meer tegelijk' }, 'Meervoudig') : null) : null,
+          d.doel ? h('p', { class: 'dossier-extra' }, h('strong', {}, 'Wil bereiken: '), d.doel) : null,
+          d.netwerk ? h('p', { class: 'dossier-extra' }, h('strong', {}, 'Betrokken: '), d.netwerk) : null,
           h('p', { class: 'dossier-meta' },
             [`Aangemeld ${datumNL(d.aangemeld_op, { jaar: true })}`, d.verwezen_door ? `via ${d.verwezen_door}` : '',
-              d.contact ? `Contact: ${d.contact}` : '', afgesloten ? `Afgesloten ${datumNL(d.afgesloten_op, { jaar: true })}: ${d.afsluitreden}` : ''].filter(Boolean).join(' · '))),
+              d.contact ? `Contact: ${d.contact}` : '', afgesloten ? `Afgesloten ${datumNL(d.afgesloten_op, { jaar: true })}: ${[d.afsluitreden, d.resultaat ? `doel ${RESULTAAT_LABEL[d.resultaat].toLowerCase()}` : '',
+                d.vervolg && d.vervolg !== 'onbekend' ? VERVOLG_LABEL[d.vervolg].toLowerCase() : ''].filter(Boolean).join(', ')}` : ''].filter(Boolean).join(' · '))),
         h('div', { class: 'dossier-acties' },
           afgesloten ? knop('Heropenen', heropen) : knop(d.soort === 'collectief' ? 'Activiteit registreren' : 'Gesprek vastleggen', () => toonContactFormulier(), { soort: 'primair', icoon: 'praat' }),
           afgesloten ? null : knop('Afspraak', () => toonAfspraakFormulier(), { icoon: 'vink' }),
@@ -218,8 +230,25 @@ export default {
       const duur = h('input', { type: 'number', min: 0, max: 1440, step: 5, value: bestaand?.duur_min ?? '', placeholder: 'min' });
       const deelnemers = h('input', { type: 'number', min: 0, max: 100000, value: bestaand?.deelnemers ?? '', required: collectief });
       const kern = kies(staat.basis.opdracht.kernen, bestaand?.kern || d.kern, { leegLabel: 'Kies kern' });
+      const conceptSleutel = `${d.id}:${bestaand?.id || 'nieuw'}`;
+      const concept = concepten.get(conceptSleutel);
       const verslag = h('textarea', { rows: 7, maxlength: 20000, placeholder: collectief ? 'Wat is er gedaan? Wat viel op?' : 'Wat is besproken? Wat viel op? Hoe gaat het met de vraag?',
-        oninput: () => { vuil = true; } }, bestaand?.verslag || '');
+        oninput: () => { vuil = true; if (verslag.value.trim()) concepten.set(conceptSleutel, verslag.value); else concepten.delete(conceptSleutel); } },
+      concept ?? bestaand?.verslag ?? '');
+      const conceptMelding = concept ? h('p', { class: 'concept-melding' }, 'Je tekst van zojuist is teruggezet. ',
+        h('button', { type: 'button', class: 'link', onclick: () => { concepten.delete(conceptSleutel); verslag.value = bestaand?.verslag || ''; conceptMelding.remove(); vuil = false; verslag.focus(); } }, 'Weggooien')) : null;
+      if (concept) vuil = true;
+      const opbouwKnop = h('button', { type: 'button', class: 'link met-icoon', title: 'Zet kopjes in het verslag om onder te schrijven',
+        onclick: () => {
+          // Wat er al staat, komt onder het eerste kopje; de cursor staat daarna klaar om verder te schrijven.
+          const al = verslag.value.trim();
+          const [eerste, ...rest] = OPBOUW[d.soort].split('\n\n');
+          verslag.value = [eerste + al, ...rest].join('\n\n');
+          verslag.dispatchEvent(new Event('input'));
+          verslag.focus();
+          const plek = (eerste + al).length;
+          verslag.setSelectionRange(plek, plek);
+        } }, icoon('plus', 16), 'Opbouw invoegen');
       const verwezen = metSuggesties(staat.basis.opdracht.partners, { placeholder: 'Alleen invullen bij doorverwijzing', maxlength: 120, value: bestaand?.doorverwezen_naar || '' });
       const afsprakenVak = h('div', { class: 'afspraak-rijen' });
       const voegAfspraakToe = () => { const rij = afspraakRij(null, null, !collectief); afsprakenVak.append(rij); rij.focus(); vuil = true; };
@@ -236,6 +265,7 @@ export default {
         try {
           if (bestaand) await api(`/api/contacten/${bestaand.id}`, { methode: 'PUT', body: { ...body, versie: bestaand.versie } });
           else await api(`/api/dossiers/${d.id}/contacten`, { methode: 'POST', body });
+          concepten.delete(conceptSleutel);
           toast(bestaand ? 'Wijziging opgeslagen' : `Vastgelegd${body.afspraken.length ? ` met ${body.afspraken.length} ${body.afspraken.length === 1 ? 'afspraak' : 'afspraken'}` : ''}`);
           sluitFormulier();
           await toonDossier(false);
@@ -249,11 +279,13 @@ export default {
           keuzeknoppen(soorten.map((s) => ({ waarde: s, label: SOORT_LABEL[s] })), soort, (w) => { soort = w; }, { label: 'Soort contact' })),
         h('div', { class: 'veld-rij' }, veld('Datum', datum), veld('Duur', duur),
           collectief ? veld('Aantal deelnemers', deelnemers) : null, collectief ? veld('Kern', kern) : null),
-        veld('Verslag', verslag, 'Schrijf feitelijk en zo dat de inwoner het mag lezen. Geen gegevens over anderen dan nodig.'),
+        conceptMelding,
+        h('div', { class: 'veld' }, h('span', { class: 'veld-label veld-label-rij' }, 'Verslag', opbouwKnop), verslag,
+          h('small', { class: 'veld-hint' }, 'Schrijf feitelijk en zo dat de inwoner het mag lezen. Geen gegevens over anderen dan nodig. Je tekst blijft staan als je even wegklikt.')),
         bestaand ? null : h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Afspraken uit dit gesprek'), afsprakenVak,
           h('button', { type: 'button', class: 'link met-icoon', onclick: voegAfspraakToe }, icoon('plus', 16), 'Afspraak toevoegen')),
         veld('Doorverwezen naar', verwezen),
-        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', async () => { if (await magWeg()) sluitFormulier(); }),
+        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', async () => { if (await magWeg()) { concepten.delete(conceptSleutel); sluitFormulier(); } }),
           h('span', { class: 'stil toets-hint' }, 'Ctrl + Enter slaat op')));
       zetFormulier(formulier);
       verslag.focus();
@@ -308,6 +340,32 @@ export default {
       const verwezen = metSuggesties(['Zelf gemeld', 'Familie of bekenden', ...o.partners], { placeholder: 'Bijv. huisarts, wijkteam, zelf gemeld', maxlength: 120, value: d?.verwezen_door || '' });
       const aangemeld = h('input', { type: 'date', value: d?.aangemeld_op || vandaag(), max: vandaag() });
       const vraag = h('textarea', { rows: 3, maxlength: 4000, oninput: () => { vuil = true; } }, d?.vraag || '');
+      // Waar gaat de vraag over? Aantikken is genoeg; dit maakt trends in vragen telbaar zonder extra schrijfwerk.
+      const gekozenOnderwerpen = new Set(d?.onderwerpen || []);
+      const alleOnderwerpen = [...new Set([...(o.onderwerpen || []), ...gekozenOnderwerpen])];
+      const onderwerpKnop = (naamOnderwerp) => {
+        const knopje = h('button', { type: 'button', class: `kies-chip${gekozenOnderwerpen.has(naamOnderwerp) ? ' aan' : ''}`, 'aria-pressed': String(gekozenOnderwerpen.has(naamOnderwerp)),
+          onclick: () => {
+            if (gekozenOnderwerpen.has(naamOnderwerp)) gekozenOnderwerpen.delete(naamOnderwerp); else gekozenOnderwerpen.add(naamOnderwerp);
+            knopje.classList.toggle('aan', gekozenOnderwerpen.has(naamOnderwerp));
+            knopje.setAttribute('aria-pressed', String(gekozenOnderwerpen.has(naamOnderwerp)));
+            if (gekozenOnderwerpen.size > 1 && !meervoudigAangeraakt) meervoudig.checked = true;
+          } }, naamOnderwerp);
+        return knopje;
+      };
+      let meervoudigAangeraakt = !!d;
+      const meervoudig = h('input', { type: 'checkbox', checked: !!d?.meervoudig, onchange: () => { meervoudigAangeraakt = true; } });
+      const onderwerpVeld = alleOnderwerpen.length ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Waar gaat de vraag over?'),
+        h('div', { class: 'kies-chips' }, alleOnderwerpen.map(onderwerpKnop)),
+        h('label', { class: 'vink-label' }, meervoudig, 'Er speelt meer tegelijk (meervoudige vraag)')) : null;
+      const doel = h('textarea', { rows: 2, maxlength: 2000, placeholder: 'In de woorden van de inwoner', oninput: () => { vuil = true; } }, d?.doel || '');
+      const netwerk = h('textarea', { rows: 2, maxlength: 2000, placeholder: 'Bijv. dochter helpt met post, huisarts weet ervan', oninput: () => { vuil = true; } }, d?.netwerk || '');
+      const letop = h('input', { type: 'text', maxlength: 300, value: d?.letop || '', placeholder: 'Bijv. bel eerst, hond in huis, slechthorend' });
+      const meer = h('details', { class: 'inklap', open: !!(d && (d.doel || d.netwerk || d.letop)) },
+        h('summary', {}, 'Doel, betrokkenen en geheugensteun (optioneel)'),
+        veld('Wat wil de inwoner bereiken?', doel, 'Bij afsluiten vraagt het systeem of dit is gelukt.'),
+        veld('Wie zijn er betrokken?', netwerk, 'Familie, buren, huisarts of andere hulp. Alleen wat nodig is.'),
+        veld('Let op', letop, 'Staat bovenaan het dossier, voor jou en je teamgenoten.'));
       const geboortejaar = h('input', { type: 'number', min: 1900, max: new Date().getFullYear(), value: d?.geboortejaar ?? '', placeholder: 'jjjj' });
       const contact = h('input', { type: 'text', maxlength: 300, value: d?.contact || '', placeholder: 'Telefoon of e-mail' });
       const eigenaar = d ? kies(staat.basis.collegas.map((c) => ({ waarde: c.id, label: c.naam })), d.eigenaar_id) : null;
@@ -315,9 +373,11 @@ export default {
       const alleenPersoon = h('div', { class: 'veld-rij' }, veld('Geboortejaar', geboortejaar), veld('Contactgegevens', contact));
       const persoonVelden = h('div', { class: 'veld-rij' }, veld('Aangemeld op', aangemeld, 'Telt voor de wachttijd.'), veld('Verwezen door', verwezen));
       const pasSoortToe = () => {
-        naamLabel.textContent = soort === 'collectief' ? 'Naam van de groep of activiteit' : 'Naam inwoner';
+        naamLabel.textContent = soort === 'collectief' ? 'Naam van de groep, activiteit of organisatie' : 'Naam inwoner';
         alleenPersoon.hidden = soort === 'collectief';
         persoonVelden.hidden = soort === 'collectief';
+        if (onderwerpVeld) onderwerpVeld.hidden = soort === 'collectief';
+        meer.hidden = soort === 'collectief';
       };
       pasSoortToe();
       const opslaan = knop(nieuw ? 'Aanmaken' : 'Opslaan', null, { soort: 'primair', type: 'submit' });
@@ -329,6 +389,7 @@ export default {
           soort, naam: naam.value, dienst_id: dienst.value, team_id: teamVeld.hidden ? null : team.value, kern: kern.value, doelgroep: doelgroep.value,
           verwezen_door: verwezen.querySelector('input').value, aangemeld_op: aangemeld.value, vraag: vraag.value,
           geboortejaar: geboortejaar.value, contact: contact.value,
+          onderwerpen: [...gekozenOnderwerpen], meervoudig: meervoudig.checked, doel: doel.value, netwerk: netwerk.value, letop: letop.value,
         };
         try {
           if (nieuw) {
@@ -353,13 +414,15 @@ export default {
       } },
         h('h3', {}, nieuw ? 'Nieuw dossier' : 'Gegevens wijzigen'),
         nieuw ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Voor wie registreer je?'),
-          keuzeknoppen([{ waarde: 'individueel', label: 'Een inwoner' }, { waarde: 'collectief', label: 'Een groep of activiteit' }], soort, (w) => { soort = w; pasSoortToe(); })) : null,
+          keuzeknoppen([{ waarde: 'individueel', label: 'Een inwoner' }, { waarde: 'collectief', label: 'Een groep, activiteit of organisatie' }], soort, (w) => { soort = w; pasSoortToe(); })) : null,
         h('label', { class: 'veld' }, naamLabel, naam),
         diensten.length ? null : h('p', { class: 'waarschuwing' }, 'Je zit nog niet in een team met diensten. Vraag de coördinator je aan een team toe te voegen (app Teams).'),
         h('div', { class: 'veld-rij' }, h('label', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Dienst'), dienst, dienstHint), teamVeld, veld('Kern', kern), veld('Doelgroep', doelgroep)),
         persoonVelden,
         veld(soort === 'collectief' ? 'Doel of korte omschrijving' : 'Vraag van de inwoner', vraag),
+        onderwerpVeld,
         alleenPersoon,
+        meer,
         eigenaar ? veld('Dossier van', eigenaar, 'Draag het dossier over aan een collega.') : null,
         h('p', { class: 'stil' }, 'Leg alleen vast wat nodig is voor de ondersteuning. Geen BSN.'),
         h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', async () => { if (!(await magWeg())) return; if (nieuw) leegDetail(); else sluitFormulier(); })));
@@ -379,14 +442,18 @@ export default {
     const toonGegevens = (d) => zetFormulier(gegevensFormulier(d));
 
     function toonAfsluiten(d) {
-      const reden = kies(['Vraag beantwoord', 'Doel bereikt', 'Overgedragen aan partner', 'Inwoner is gestopt', 'Geen contact meer', 'Anders'], '', { leegLabel: 'Kies reden', required: true });
+      const persoon = d.soort === 'individueel';
+      const reden = kies(persoon ? ['Ondersteuning afgerond', 'Overgedragen aan partner', 'Inwoner is gestopt', 'Geen contact meer', 'Verhuisd of overleden', 'Anders']
+        : ['Activiteit afgerond', 'Zelfstandig verder', 'Te weinig deelnemers', 'Anders'], '', { leegLabel: 'Kies reden', required: true });
       let score = '';
+      let resultaat = '';
+      let vervolg = '';
       const ervaring = h('textarea', { rows: 2, maxlength: 1000, placeholder: 'Wat zei de inwoner over de ondersteuning? Zonder naam of herkenbare details.' });
       const open = huidig.afspraken.filter((a) => a.status === 'open').length;
       zetFormulier(h('form', { class: 'formulier paneel', onsubmit: async (e) => {
         e.preventDefault();
         try {
-          await api(`/api/dossiers/${d.id}/afsluiten`, { methode: 'POST', body: { reden: reden.value, score, ervaring: ervaring.value } });
+          await api(`/api/dossiers/${d.id}/afsluiten`, { methode: 'POST', body: { reden: reden.value, score, ervaring: ervaring.value, resultaat, vervolg } });
           toast('Dossier afgesloten');
           sluitFormulier();
           await toonDossier(false);
@@ -396,6 +463,10 @@ export default {
         h('h3', {}, 'Dossier afsluiten'),
         open ? h('p', { class: 'waarschuwing' }, `Er ${open === 1 ? 'staat nog 1 afspraak' : `staan nog ${open} afspraken`} open.`) : null,
         veld('Reden', reden),
+        persoon ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, d.doel ? `Is dit bereikt: "${d.doel}"?` : 'Is bereikt wat de inwoner wilde?'),
+          keuzeknoppen(Object.entries(RESULTAAT_LABEL).map(([waarde, label]) => ({ waarde, label })), '', (w) => { resultaat = w; }, { label: 'Resultaat' })) : null,
+        persoon ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Hoe gaat de inwoner verder?'),
+          keuzeknoppen(Object.entries(VERVOLG_LABEL).map(([waarde, label]) => ({ waarde, label })), '', (w) => { vervolg = w; }, { label: 'Vervolg' })) : null,
         d.soort === 'individueel' ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Hoe heeft de inwoner de ondersteuning ervaren? (optioneel)'),
           keuzeknoppen([1, 2, 3, 4, 5].map((n) => ({ waarde: n, label: String(n) })), '', (w) => { score = w; }, { label: 'Score van 1 tot 5' }),
           h('small', { class: 'veld-hint' }, '1 = slecht, 5 = heel goed. Wordt los van het dossier bewaard en alleen als gemiddelde gerapporteerd.')) : null,

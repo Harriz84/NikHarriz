@@ -92,6 +92,29 @@ export default {
         h('div', { class: 'formulier-knoppen' }, knop(t ? 'Opslaan' : 'Team aanmaken', null, { soort: 'primair', type: 'submit' }), knop('Annuleren', () => klaar())));
     }
 
+    // Overdracht bij vakantie, ziekte of vertrek: alles van de ene collega in één keer naar de andere.
+    function overdrachtFormulier(klaar) {
+      const mensen = data.medewerkers.filter((m) => m.rol !== 'beheerder').map((m) => ({ waarde: m.id, label: m.naam }));
+      const van = kies(mensen, '', { leegLabel: 'Kies…', required: true });
+      const naar = kies(mensen, '', { leegLabel: 'Kies…', required: true });
+      const afspraken = h('input', { type: 'checkbox', checked: true });
+      return h('form', { class: 'formulier paneel', onsubmit: async (e) => {
+        e.preventDefault();
+        if (van.value === naar.value) return toast('Kies twee verschillende collega\'s.', 'fout');
+        try {
+          const uit = await api('/api/overdracht', { methode: 'POST', body: { van: van.value, naar: naar.value, afspraken: afspraken.checked } });
+          toast(`${uit.dossiers} ${uit.dossiers === 1 ? 'dossier' : 'dossiers'} en ${uit.afspraken} ${uit.afspraken === 1 ? 'afspraak' : 'afspraken'} overgedragen`);
+          klaar();
+        } catch (err) { meldFout(err); }
+        return undefined;
+      } },
+        h('h3', {}, 'Dossiers overdragen'),
+        h('p', { class: 'stil' }, 'Voor vakantie, ziekte of vertrek. Alle lopende dossiers van de ene collega gaan naar de andere. Eén dossier overdragen doe je in het dossier zelf, bij Gegevens.'),
+        h('div', { class: 'veld-rij' }, veld('Van', van), veld('Naar', naar)),
+        h('label', { class: 'vink-label' }, afspraken, 'Ook de open afspraken overdragen'),
+        h('div', { class: 'formulier-knoppen' }, knop('Overdragen', null, { soort: 'primair', type: 'submit' }), knop('Annuleren', () => klaar())));
+    }
+
     function tekenTeams() {
       const formulierVak = h('div', {});
       const open = (t) => { leeg(formulierVak, teamFormulier(t, laad)); formulierVak.scrollIntoView({ block: 'nearest' }); formulierVak.querySelector('input')?.focus(); };
@@ -99,6 +122,7 @@ export default {
         h('div', { class: 'werkbalk' },
           h('p', { class: 'stil' }, magInrichten ? 'Een team bestaat uit medewerkers en levert een of meer diensten.' : 'Wie zit in welk team, en wat doet dat team?'),
           h('span', { class: 'werkbalk-rek' }),
+          staat.ik.rol === 'coordinator' ? knop('Dossiers overdragen', () => { leeg(formulierVak, overdrachtFormulier(laad)); formulierVak.scrollIntoView({ block: 'nearest' }); }) : null,
           magInrichten ? knop('Nieuw team', () => open(null), { soort: 'primair', icoon: 'plus' }) : null),
         data.zonderTeam.length ? h('p', { class: 'waarschuwing' },
           `Nog niet in een team: ${data.zonderTeam.map((m) => m.naam).join(', ')}. Zonder team kan een medewerker niet registreren.`) : null,
