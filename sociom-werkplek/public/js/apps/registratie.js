@@ -1,7 +1,7 @@
 // Registratie: dossiers van inwoners en groepen, gespreksverslagen en de afspraken die daarin gemaakt worden.
 import {
-  SOORT_LABEL, activiteitNaam, api, collegaNaam, datumNL, dagenTot, deadlineTekst, h, icoon, keuzeknoppen, kies, knop, leeg,
-  meldFout, metSuggesties, mijnActiviteiten, staat, toast, vandaag, veld, wieKiezer, wieTekst,
+  SOORT_LABEL, activiteitNaam, api, bevestig, collegaNaam, datumNL, dagenTot, deadlineTekst, dienstNaam, h, icoon, keuzeknoppen, kies, knop, leeg,
+  meldFout, metSuggesties, mijnDiensten, staat, teamNaam, teamsVoorDienst, toast, vandaag, veld, wieKiezer, wieTekst,
 } from '../kern.js';
 
 const STATUS_LABEL = { aangemeld: 'Aangemeld', actief: 'Lopend', afgesloten: 'Afgesloten' };
@@ -9,7 +9,7 @@ const STATUS_LABEL = { aangemeld: 'Aangemeld', actief: 'Lopend', afgesloten: 'Af
 export default {
   id: 'registratie', titel: 'Registratie', icoon: 'map', kleur: 'blauw', rollen: ['medewerker', 'coordinator'], breedte: 1120, hoogte: 690,
   start(el, ctx, args) {
-    const filter = { mijn: true, status: 'open', zoek: '', soort: '' };
+    const filter = { mijn: true, status: 'open', zoek: '', soort: '', team: '' };
     let gekozen = null;      // id van het geopende dossier
     let wens = null;         // wat de gebruiker wil doen zodra een dossier gekozen is
     let vuil = false;        // staat er niet-opgeslagen tekst in een formulier?
@@ -24,9 +24,18 @@ export default {
     function tekenFilters() {
       leeg(filters,
         keuzeknoppen([{ waarde: '1', label: 'Mijn' }, { waarde: '0', label: staat.ik.rol === 'coordinator' ? 'Alle' : 'Team' }], filter.mijn ? '1' : '0',
-          (w) => { filter.mijn = w === '1'; laadLijst(); }, { label: 'Van wie' }),
+          (w) => { filter.mijn = w === '1'; tekenFilters(); laadLijst(); }, { label: 'Van wie' }),
         keuzeknoppen([{ waarde: 'open', label: 'Lopend' }, { waarde: 'afgesloten', label: 'Afgesloten' }], filter.status,
-          (w) => { filter.status = w; laadLijst(); }, { label: 'Status' }));
+          (w) => { filter.status = w; laadLijst(); }, { label: 'Status' }),
+        teamKeuze());
+    }
+
+    // Wie meer dan één team kan zien, kan de lijst tot één team beperken.
+    function teamKeuze() {
+      const teams = staat.basis.teams.filter((t) => staat.ik.rol === 'coordinator' || staat.ik.teams.includes(t.id));
+      if (filter.mijn || teams.length < 2) { filter.team = ''; return null; }
+      return kies(teams.map((t) => ({ waarde: t.id, label: t.naam })), filter.team,
+        { leegLabel: staat.ik.rol === 'coordinator' ? 'Alle teams' : 'Al mijn teams', 'aria-label': 'Team', class: 'team-keuze', onchange: (e) => { filter.team = e.target.value; laadLijst(); } });
     }
 
     leeg(el, h('div', { class: 'tweeluik' },
@@ -42,6 +51,7 @@ export default {
     async function laadLijst() {
       const p = new URLSearchParams({ mijn: filter.mijn ? '1' : '0', status: filter.status, zoek: filter.zoek });
       if (filter.soort) p.set('soort', filter.soort);
+      if (filter.team && !filter.mijn) p.set('team', filter.team);
       try {
         const { dossiers } = await api(`/api/dossiers?${p}`);
         leeg(lijst, dossiers.length ? dossiers.map((d) => h('li', {},
@@ -49,7 +59,7 @@ export default {
             h('span', { class: `soort-stip ${d.soort}` }, icoon(d.soort === 'collectief' ? 'groep' : 'persoon', 16)),
             h('span', { class: 'dossier-rij-tekst' },
               h('span', { class: 'rij-titel' }, d.naam),
-              h('small', {}, [activiteitNaam(d.hoofdactiviteit_id), d.kern].filter(Boolean).join(' · '))),
+              h('small', {}, [dienstNaam(d.dienst_id) || activiteitNaam(d.hoofdactiviteit_id), d.kern].filter(Boolean).join(' · '))),
             h('span', { class: 'dossier-rij-rechts' },
               d.status === 'aangemeld' ? h('span', { class: 'label oranje' }, 'Wacht') : null,
               d.open_afspraken ? h('span', { class: 'label', title: 'Openstaande afspraken' }, String(d.open_afspraken)) : null))))
@@ -57,15 +67,15 @@ export default {
       } catch (err) { meldFout(err); }
     }
 
-    function magWeg() {
+    async function magWeg() {
       if (!vuil) return true;
-      const ok = window.confirm('Je hebt tekst die nog niet is opgeslagen. Toch verdergaan?');
+      const ok = await bevestig('Je hebt tekst die nog niet is opgeslagen. Toch verdergaan?', { ja: 'Verdergaan zonder opslaan', nee: 'Terug naar mijn tekst' });
       if (ok) vuil = false;
       return ok;
     }
 
     async function kiesDossier(id, actie = null) {
-      if (!magWeg()) return;
+      if (!(await magWeg())) return;
       gekozen = id;
       if (actie) wens = actie;
       hint.hidden = true;
@@ -115,7 +125,8 @@ export default {
           h('h2', {}, d.naam),
           h('div', { class: 'labels' },
             h('span', { class: `label ${d.status === 'aangemeld' ? 'oranje' : afgesloten ? 'grijs' : 'groen'}` }, STATUS_LABEL[d.status]),
-            h('span', { class: 'label blauw' }, activiteitNaam(d.hoofdactiviteit_id)),
+            h('span', { class: 'label blauw', title: `Telt mee onder: ${activiteitNaam(d.hoofdactiviteit_id)}` }, dienstNaam(d.dienst_id) || activiteitNaam(d.hoofdactiviteit_id)),
+            teamNaam(d.team_id) ? h('span', { class: 'label' }, teamNaam(d.team_id)) : null,
             d.kern ? h('span', { class: 'label' }, d.kern) : null,
             d.doelgroep ? h('span', { class: 'label' }, d.doelgroep) : null,
             h('span', { class: 'label' }, `Van: ${collegaNaam(d.eigenaar_id)}`)),
@@ -242,7 +253,7 @@ export default {
         bestaand ? null : h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Afspraken uit dit gesprek'), afsprakenVak,
           h('button', { type: 'button', class: 'link met-icoon', onclick: voegAfspraakToe }, icoon('plus', 16), 'Afspraak toevoegen')),
         veld('Doorverwezen naar', verwezen),
-        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', () => { if (magWeg()) sluitFormulier(); }),
+        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', async () => { if (await magWeg()) sluitFormulier(); }),
           h('span', { class: 'stil toets-hint' }, 'Ctrl + Enter slaat op')));
       zetFormulier(formulier);
       verslag.focus();
@@ -273,11 +284,25 @@ export default {
       const nieuw = !d;
       const o = staat.basis.opdracht;
       let soort = d?.soort || (wens === 'contact-collectief' || filter.soort === 'collectief' ? 'collectief' : 'individueel');
-      const activiteiten = mijnActiviteiten();
+      const diensten = mijnDiensten();
       const naam = h('input', { type: 'text', maxlength: 200, required: true, value: d?.naam || '', oninput: () => { vuil = true; } });
-      const activiteit = kies(activiteiten.map((a) => ({ waarde: a.id, label: a.naam })), d?.hoofdactiviteit_id ?? (activiteiten.length === 1 ? activiteiten[0].id : ''),
-        { leegLabel: activiteiten.length === 1 ? null : 'Kies…', required: true });
-      if (d && !activiteiten.some((a) => a.id === d.hoofdactiviteit_id)) activiteit.append(h('option', { value: d.hoofdactiviteit_id, selected: true }, activiteitNaam(d.hoofdactiviteit_id)));
+      // De medewerker kiest de dienst. Onder welke hoofdactiviteit dat meetelt en bij welk team het hoort, volgt daaruit.
+      const dienst = kies(diensten.map((a) => ({ waarde: a.id, label: a.naam })), d?.dienst_id ?? (diensten.length === 1 ? diensten[0].id : ''),
+        { leegLabel: diensten.length === 1 ? null : 'Kies…', required: true });
+      if (d?.dienst_id && !diensten.some((a) => a.id === d.dienst_id)) dienst.append(h('option', { value: d.dienst_id, selected: true }, dienstNaam(d.dienst_id) || 'Huidige dienst'));
+      const dienstHint = h('small', { class: 'veld-hint' });
+      const team = h('select', { 'aria-label': 'Team' });
+      const teamVeld = veld('Team', team);
+      const pasDienstToe = () => {
+        const gekozenDienst = staat.basis.diensten.find((a) => a.id === Number(dienst.value));
+        dienstHint.textContent = gekozenDienst ? `Telt mee onder ${activiteitNaam(gekozenDienst.hoofdactiviteit_id)}.` : '';
+        const teams = teamsVoorDienst(dienst.value);
+        const huidig = d && Number(dienst.value) === d.dienst_id ? d.team_id : teams[0]?.id;
+        leeg(team, teams.map((t) => h('option', { value: t.id, selected: t.id === huidig }, t.naam)));
+        teamVeld.hidden = teams.length < 2;   // één team: geen keuze nodig
+      };
+      dienst.addEventListener('change', pasDienstToe);
+      pasDienstToe();
       const kern = kies(o.kernen, d?.kern || '', { leegLabel: 'Kies kern' });
       const doelgroep = kies(o.doelgroepen, d?.doelgroep || '', { leegLabel: 'Kies doelgroep' });
       const verwezen = metSuggesties(['Zelf gemeld', 'Familie of bekenden', ...o.partners], { placeholder: 'Bijv. huisarts, wijkteam, zelf gemeld', maxlength: 120, value: d?.verwezen_door || '' });
@@ -301,7 +326,7 @@ export default {
         e.preventDefault();
         opslaan.disabled = true;
         const body = {
-          soort, naam: naam.value, hoofdactiviteit_id: activiteit.value, kern: kern.value, doelgroep: doelgroep.value,
+          soort, naam: naam.value, dienst_id: dienst.value, team_id: teamVeld.hidden ? null : team.value, kern: kern.value, doelgroep: doelgroep.value,
           verwezen_door: verwezen.querySelector('input').value, aangemeld_op: aangemeld.value, vraag: vraag.value,
           geboortejaar: geboortejaar.value, contact: contact.value,
         };
@@ -330,17 +355,18 @@ export default {
         nieuw ? h('div', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Voor wie registreer je?'),
           keuzeknoppen([{ waarde: 'individueel', label: 'Een inwoner' }, { waarde: 'collectief', label: 'Een groep of activiteit' }], soort, (w) => { soort = w; pasSoortToe(); })) : null,
         h('label', { class: 'veld' }, naamLabel, naam),
-        h('div', { class: 'veld-rij' }, veld('Hoofdactiviteit', activiteit), veld('Kern', kern), veld('Doelgroep', doelgroep)),
+        diensten.length ? null : h('p', { class: 'waarschuwing' }, 'Je zit nog niet in een team met diensten. Vraag de coördinator je aan een team toe te voegen (app Teams).'),
+        h('div', { class: 'veld-rij' }, h('label', { class: 'veld' }, h('span', { class: 'veld-label' }, 'Dienst'), dienst, dienstHint), teamVeld, veld('Kern', kern), veld('Doelgroep', doelgroep)),
         persoonVelden,
         veld(soort === 'collectief' ? 'Doel of korte omschrijving' : 'Vraag van de inwoner', vraag),
         alleenPersoon,
         eigenaar ? veld('Dossier van', eigenaar, 'Draag het dossier over aan een collega.') : null,
         h('p', { class: 'stil' }, 'Leg alleen vast wat nodig is voor de ondersteuning. Geen BSN.'),
-        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', () => { if (!magWeg()) return; if (nieuw) leegDetail(); else sluitFormulier(); })));
+        h('div', { class: 'formulier-knoppen' }, opslaan, knop('Annuleren', async () => { if (!(await magWeg())) return; if (nieuw) leegDetail(); else sluitFormulier(); })));
     }
 
-    function nieuwDossier() {
-      if (!magWeg()) return;
+    async function nieuwDossier() {
+      if (!(await magWeg())) return;
       gekozen = null;
       huidig = null;
       ctx.titel('');
@@ -395,11 +421,19 @@ export default {
     }
 
     // ---------- Opdrachten van buitenaf (snelknoppen, klikken op een afspraak) ----------
-    function navigeer(a = {}) {
+    async function navigeer(a = {}) {
       if (a.dossier) return kiesDossier(a.dossier, a.actie || null);
       if (a.actie === 'nieuw') return nieuwDossier();
+      if (a.team) {   // vanuit de app Teams: de dossiers van één team
+        if (!(await magWeg())) return undefined;
+        filter.mijn = false;
+        filter.team = String(a.team);
+        filter.status = 'open';
+        tekenFilters();
+        return laadLijst();
+      }
       if (a.actie === 'contact') {
-        if (!magWeg()) return undefined;
+        if (!(await magWeg())) return undefined;
         filter.soort = a.soort || '';
         filter.mijn = true;
         wens = a.soort === 'collectief' ? 'contact-collectief' : 'contact';
@@ -419,7 +453,7 @@ export default {
     // ---------- Live ----------
     let liveTimer = null;
     ctx.opLive((g) => {
-      if (!['dossier', 'contact', 'afspraak', 'opdracht'].includes(g.wat)) return;
+      if (!['dossier', 'contact', 'afspraak', 'opdracht', 'organisatie'].includes(g.wat)) return;
       clearTimeout(liveTimer);
       liveTimer = setTimeout(() => {
         laadLijst();

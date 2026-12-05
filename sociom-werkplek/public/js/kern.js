@@ -2,6 +2,8 @@
 
 export const staat = { ik: null, csrf: '', basis: null, online: [], kijkers: [] };
 export const bus = new EventTarget();
+// De proefversie draait volledig in de browser; afdrukken en downloaden kunnen daar niet.
+export const PROEF = !!globalThis.SOCIOM_PROEF;
 
 export class ApiFout extends Error {
   constructor(bericht, status, code) {
@@ -84,6 +86,7 @@ const ICONEN = {
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   print: 'M7 8V4h10v4M7 17H4V9h16v8h-3M7 14h10v6H7z',
   praat: 'M4 5h16v11H9l-5 4z',
+  team: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
 };
 
 export function icoon(naam, grootte = 20) {
@@ -153,6 +156,50 @@ export function toast(tekst, soort = '') {
 }
 export const meldFout = (fout) => toast(fout?.message || 'Er ging iets mis.', 'fout');
 
+// Venster over het scherm heen. Sluit met Escape of een klik naast het venster.
+function dialoog(inhoud, { bijSluiten = () => {} } = {}) {
+  const sluit = (waarde) => { document.removeEventListener('keydown', toets, true); vlak.remove(); bijSluiten(waarde); };
+  const toets = (e) => { if (e.key === 'Escape') { e.stopPropagation(); sluit(false); } };
+  const kaart = h('div', { class: 'dialoog', role: 'alertdialog', 'aria-modal': 'true' });
+  const vlak = h('div', { class: 'dialoog-vlak', onpointerdown: (e) => { if (e.target === vlak) sluit(false); } }, kaart);
+  voegToe(kaart, [inhoud(sluit)]);
+  document.addEventListener('keydown', toets, true);
+  document.body.append(vlak);
+  return kaart;
+}
+
+// Vraagt om bevestiging. Geeft true bij "ja".
+export function bevestig(vraag, { ja = 'Doorgaan', nee = 'Annuleren' } = {}) {
+  return new Promise((klaar) => {
+    const kaart = dialoog((sluit) => [
+      h('p', {}, vraag),
+      h('div', { class: 'formulier-knoppen' }, knop(ja, () => sluit(true), { soort: 'primair' }), knop(nee, () => sluit(false)))],
+    { bijSluiten: klaar });
+    kaart.querySelector('button')?.focus();
+  });
+}
+
+// Biedt een bestand aan. Op de server is dat een download; in de proefversie tekst om te kopiëren.
+export function bewaarBestand(naam, tekst, type = 'text/plain') {
+  if (!PROEF) {
+    const link = h('a', { href: URL.createObjectURL(new Blob([tekst], { type })), download: naam });
+    document.body.append(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+    return;
+  }
+  const vak = h('textarea', { rows: 12, readOnly: true, 'aria-label': naam }, tekst);
+  dialoog((sluit) => [
+    h('h3', {}, naam),
+    h('p', { class: 'stil' }, 'In de proefversie kan de browser geen bestand opslaan. Kopieer de inhoud en plak die in een eigen bestand.'),
+    vak,
+    h('div', { class: 'formulier-knoppen' },
+      knop('Kopieer', async () => {
+        try { await navigator.clipboard.writeText(tekst); toast('Gekopieerd'); } catch { vak.focus(); vak.select(); toast('Selecteer de tekst en kopieer met Ctrl + C'); }
+      }, { soort: 'primair' }),
+      knop('Sluiten', () => sluit(false)))]).classList.add('breed');
+}
+
 // ---- Datums ----
 const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 export const vandaag = () => new Date().toLocaleDateString('sv-SE');
@@ -181,6 +228,18 @@ export function deadlineTekst(iso) {
 
 // ---- Namen opzoeken ----
 export const activiteitNaam = (id) => staat.basis?.hoofdactiviteiten.find((a) => a.id === id)?.naam || 'Onbekend';
+export const dienstNaam = (id) => staat.basis?.diensten.find((d) => d.id === id)?.naam || '';
+export const teamNaam = (id) => staat.basis?.teams.find((t) => t.id === id)?.naam || '';
+// De diensten waarvoor iemand kan registreren: die van de eigen teams; de coördinator alle.
+export const mijnDiensten = () => {
+  const alle = staat.basis?.diensten || [];
+  if (staat.ik?.rol !== 'medewerker') return alle;
+  const eigen = new Set((staat.basis?.teams || []).filter((t) => staat.ik.teams.includes(t.id)).flatMap((t) => t.diensten));
+  return alle.filter((d) => eigen.has(d.id));
+};
+// De teams die een dienst leveren en waar deze gebruiker voor mag registreren.
+export const teamsVoorDienst = (dienstId) => (staat.basis?.teams || [])
+  .filter((t) => t.diensten.includes(Number(dienstId)) && (staat.ik?.rol !== 'medewerker' || staat.ik.teams.includes(t.id)));
 export const collegaNaam = (id) => (id === staat.ik?.id ? 'Ik' : staat.basis?.collegas.find((c) => c.id === id)?.naam || 'Oud-collega');
 export const mijnActiviteiten = () => {
   const alle = staat.basis?.hoofdactiviteiten || [];

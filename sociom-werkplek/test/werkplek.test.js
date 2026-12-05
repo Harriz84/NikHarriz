@@ -10,7 +10,7 @@ const bev = require('../server/beveiliging');
 const { onderdruk } = require('../server/rapportage');
 
 const WACHTWOORD = 'Een-testwachtwoord-van-genoeg-lengte';
-let s; let basis; let hash; let A; let B;
+let s; let basis; let hash; let A; let B; let DA; let DB; let TA; let TB;
 
 async function sessie(gebruikersnaam, wachtwoord = WACHTWOORD) {
   const login = await fetch(`${basis}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gebruikersnaam, wachtwoord }) });
@@ -31,9 +31,9 @@ async function sessie(gebruikersnaam, wachtwoord = WACHTWOORD) {
   return roep;
 }
 
-function maakGebruiker(gebruikersnaam, rol, activiteiten = []) {
-  return Number(s.db.prepare('INSERT INTO gebruikers(gebruikersnaam, naam, rol, activiteiten, wachtwoord, moet_wijzigen, aangemaakt) VALUES (?,?,?,?,?,0,?)')
-    .run(gebruikersnaam, `Test ${gebruikersnaam}`, rol, JSON.stringify(activiteiten), hash, new Date().toISOString()).lastInsertRowid);
+function maakGebruiker(gebruikersnaam, rol, teams = []) {
+  return Number(s.db.prepare('INSERT INTO gebruikers(gebruikersnaam, naam, rol, teams, wachtwoord, moet_wijzigen, aangemaakt) VALUES (?,?,?,?,?,0,?)')
+    .run(gebruikersnaam, `Test ${gebruikersnaam}`, rol, JSON.stringify(teams), hash, new Date().toISOString()).lastInsertRowid);
 }
 const dag = (terug) => { const d = new Date(); d.setDate(d.getDate() - terug); return d.toLocaleDateString('sv-SE'); };
 
@@ -51,9 +51,15 @@ test.before(async () => {
     leveringen: [{ datum: '2099-01-01', omschrijving: 'Notitie' }],
   });
   [A, B] = data.hoofdactiviteiten.map((h) => h.id);
-  maakGebruiker('anna', 'medewerker', [A]);
-  maakGebruiker('bas', 'medewerker', [B]);
-  maakGebruiker('collega-a', 'medewerker', [A]);
+  // Zonder diensten en teams in het bestand krijgt elke hoofdactiviteit er vanzelf één van beide.
+  const org = (await c('GET', '/api/teams')).data;
+  DA = org.diensten.find((d) => d.hoofdactiviteit_id === A).id;
+  DB = org.diensten.find((d) => d.hoofdactiviteit_id === B).id;
+  TA = org.teams.find((t) => t.diensten.includes(DA)).id;
+  TB = org.teams.find((t) => t.diensten.includes(DB)).id;
+  maakGebruiker('anna', 'medewerker', [TA]);
+  maakGebruiker('bas', 'medewerker', [TB]);
+  maakGebruiker('collega-a', 'medewerker', [TA]);
 });
 
 test.after(async () => { await s.sluit(); fs.rmSync(s.config.dataMap, { recursive: true, force: true }); });
@@ -70,7 +76,7 @@ test('eerste start: één beheerder die eerst een eigen wachtwoord moet kiezen',
 test('zonder inloggen of zonder sessiekenmerk gebeurt er niets', async () => {
   assert.equal((await fetch(`${basis}/api/dossiers`)).status, 401);
   const anna = await sessie('anna');
-  assert.equal((await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'X', hoofdactiviteit_id: A }, { csrf: '' })).status, 403);
+  assert.equal((await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'X', dienst_id: DA }, { csrf: '' })).status, 403);
   const vreemd = await fetch(`${basis}/api/logout`, { method: 'POST', headers: { Cookie: anna.cookie, 'Content-Type': 'application/json', Origin: 'https://kwaadwillend.example' } });
   assert.equal(vreemd.status, 403);
   assert.match(anna.setCookie, /HttpOnly/);
@@ -103,10 +109,10 @@ test('account blokkeert na vijf foute wachtwoorden', async () => {
   assert.equal((await sessie('bestaat-niet', 'x')).status, 401);
 });
 
-test('gesprek met afspraken, wachttijd en toegang per hoofdactiviteit', async () => {
+test('gesprek met afspraken, wachttijd en toegang per team', async () => {
   const anna = await sessie('anna');
   const bas = await sessie('bas');
-  const nieuw = await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'Geheime Naam', hoofdactiviteit_id: A, kern: 'Noord', doelgroep: 'Volwassenen', aangemeld_op: dag(10), verwezen_door: 'Huisarts', vraag: 'Zeer persoonlijke vraag' });
+  const nieuw = await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'Geheime Naam', dienst_id: DA, kern: 'Noord', doelgroep: 'Volwassenen', aangemeld_op: dag(10), verwezen_door: 'Huisarts', vraag: 'Zeer persoonlijke vraag' });
   assert.equal(nieuw.status, 200);
   const id = nieuw.data.dossier.id;
   assert.equal(nieuw.data.dossier.status, 'aangemeld');
@@ -132,10 +138,10 @@ test('gesprek met afspraken, wachttijd en toegang per hoofdactiviteit', async ()
   // Een contact in de toekomst kan niet; een afgesloten dossier kan niet verder.
   assert.equal((await anna('POST', `/api/dossiers/${id}/contacten`, { datum: dag(-2), soort: 'gesprek' })).status, 400);
 
-  // Collega van een andere hoofdactiviteit en de beheerder komen er niet in.
+  // Collega van een ander team en de beheerder komen er niet in.
   assert.equal((await bas('GET', `/api/dossiers/${id}`)).status, 404);
   assert.equal((await bas('GET', '/api/dossiers?mijn=0')).data.dossiers.length, 0);
-  assert.equal((await bas('POST', '/api/dossiers', { soort: 'individueel', naam: 'X', hoofdactiviteit_id: A })).status, 403);
+  assert.equal((await bas('POST', '/api/dossiers', { soort: 'individueel', naam: 'X', dienst_id: DA })).status, 403);
   const beheer = await sessie('beheer');
   assert.equal((await beheer('GET', `/api/dossiers/${id}`)).status, 404);
   assert.equal((await beheer('GET', '/api/dossiers?mijn=0')).data.dossiers.length, 0);
@@ -146,7 +152,7 @@ test('gesprek met afspraken, wachttijd en toegang per hoofdactiviteit', async ()
 
   // Twee mensen wijzigen tegelijk: de tweede krijgt een melding in plaats van stil overschrijven.
   const versie = open.data.dossier.versie;
-  const body = { naam: 'Geheime Naam', hoofdactiviteit_id: A, kern: 'Zuid', versie };
+  const body = { naam: 'Geheime Naam', dienst_id: DA, kern: 'Zuid', versie };
   assert.equal((await anna('PUT', `/api/dossiers/${id}`, body)).status, 200);
   assert.equal((await coordinator('PUT', `/api/dossiers/${id}`, body)).status, 409);
 
@@ -184,7 +190,7 @@ test('gesprek met afspraken, wachttijd en toegang per hoofdactiviteit', async ()
 test('afspraak op jouw naam zie je, de naam van een afgeschermd dossier niet', async () => {
   const anna = await sessie('anna');
   const basId = s.db.prepare("SELECT id FROM gebruikers WHERE gebruikersnaam = 'bas'").get().id;
-  const { data } = await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'Afgeschermd Persoon', hoofdactiviteit_id: A });
+  const { data } = await anna('POST', '/api/dossiers', { soort: 'individueel', naam: 'Afgeschermd Persoon', dienst_id: DA });
   await anna('POST', '/api/afspraken', { dossier_id: data.dossier.id, tekst: 'Denkt mee over de aanpak', eigenaar_id: basId });
   const bas = await sessie('bas');
   const lijst = await bas('GET', '/api/afspraken?mijn=1&status=open');
@@ -199,7 +205,7 @@ test('maximum aantal actieve accounts wordt bewaakt', async () => {
   const lijst = await beheer('GET', '/api/gebruikers');
   assert.equal(lijst.data.max, 7);
   for (let i = lijst.data.actief; i < 7; i++) {
-    const r = await beheer('POST', '/api/gebruikers', { gebruikersnaam: `extra${i}`, naam: 'Extra', rol: 'medewerker', activiteiten: [A] });
+    const r = await beheer('POST', '/api/gebruikers', { gebruikersnaam: `extra${i}`, naam: 'Extra', rol: 'medewerker', teams: [TA] });
     assert.equal(r.status, 200);
     assert.match(r.data.tijdelijk_wachtwoord, /^\w{5}-\w{5}-\w{5}$/);
   }
@@ -217,7 +223,7 @@ test('maximum aantal actieve accounts wordt bewaakt', async () => {
 test('live: een collega krijgt direct een seintje, zonder inhoud van het dossier', async () => {
   const anna = await sessie('anna');
   const collega = await sessie('collega-a');
-  const { data } = await anna('POST', '/api/dossiers', { soort: 'collectief', naam: 'Inloop Noord', hoofdactiviteit_id: A, kern: 'Noord' });
+  const { data } = await anna('POST', '/api/dossiers', { soort: 'collectief', naam: 'Inloop Noord', dienst_id: DA, kern: 'Noord' });
   const stroom = await fetch(`${basis}/api/live`, { headers: { Cookie: collega.cookie } });
   assert.equal(stroom.status, 200);
   const lezer = stroom.body.getReader();
@@ -246,4 +252,52 @@ test('kleine aantallen worden verborgen, ook als ze terug te rekenen zijn', () =
   assert.deepEqual(onderdruk([{ naam: 'a', n: 12 }, { naam: 'b', n: 7 }, { naam: 'c', n: 2 }], 5).map((r) => r.n), [12, null, null]);
   assert.deepEqual(onderdruk([{ naam: 'a', n: 12 }, { naam: 'b', n: 3 }, { naam: 'c', n: 2 }], 5).map((r) => r.n), [12, null, null]);
   assert.deepEqual(onderdruk([{ naam: 'a', n: 12 }, { naam: 'b', n: 0 }], 5).map((r) => r.n), [12, 0]);
+});
+
+test('teams en diensten: registreren per dienst, toegang per team, wisselen gaat direct in', async () => {
+  const c = await sessie('coordinator');
+  // Bas is in een eerdere test uitgeschakeld; hier doet hij weer mee.
+  s.db.prepare("UPDATE gebruikers SET actief = 1 WHERE gebruikersnaam = 'bas'").run();
+  const bas = await sessie('bas');
+
+  // Een extra dienst onder hoofdactiviteit A, geleverd door een nieuw team met Bas erin.
+  const dienst = (await c('POST', '/api/diensten', { naam: 'Spreekuur', hoofdactiviteit_id: A })).data.id;
+  assert.equal((await c('POST', '/api/diensten', { naam: 'Spreekuur', hoofdactiviteit_id: A })).status, 400, 'dubbele naam geweigerd');
+  assert.equal((await bas('POST', '/api/diensten', { naam: 'Eigen dienst', hoofdactiviteit_id: A })).status, 403, 'medewerker richt niet in');
+  assert.equal((await bas('POST', '/api/dossiers', { soort: 'individueel', naam: 'Nog Niet', dienst_id: dienst })).status, 403, 'geen team levert deze dienst');
+
+  const team = (await c('POST', '/api/teams', { naam: 'Team Spreekuur', diensten: [dienst], leden: [] })).data.id;
+  const basId = s.db.prepare("SELECT id FROM gebruikers WHERE gebruikersnaam = 'bas'").get().id;
+  assert.equal((await c('PUT', `/api/teams/${team}`, { naam: 'Team Spreekuur', diensten: [dienst], leden: [basId] })).status, 200);
+
+  // Bas mag nu direct voor die dienst registreren; het dossier valt onder het nieuwe team en onder hoofdactiviteit A.
+  const nieuw = await bas('POST', '/api/dossiers', { soort: 'individueel', naam: 'Spreekuur Bezoeker', dienst_id: dienst });
+  assert.equal(nieuw.status, 200);
+  assert.equal(nieuw.data.dossier.team_id, team);
+  assert.equal(nieuw.data.dossier.hoofdactiviteit_id, A);
+  assert.ok((await bas('GET', '/api/ik')).data.gebruiker.teams.includes(team));
+
+  // Anna zit in een ander team en ziet dit dossier niet, ook al valt het onder dezelfde hoofdactiviteit.
+  const anna = await sessie('anna');
+  assert.equal((await anna('GET', `/api/dossiers/${nieuw.data.dossier.id}`)).status, 404);
+  assert.equal((await anna('GET', `/api/dossiers?mijn=0&team=${team}`)).data.dossiers.length, 0);
+
+  // Het teamoverzicht: werkvoorraad alleen voor eigen teams, de coördinator ziet alles.
+  const vanBas = (await bas('GET', '/api/teams')).data.teams;
+  assert.equal(vanBas.find((t) => t.id === team).cijfers.wachtend, 1);
+  assert.equal(vanBas.find((t) => t.id === TA).cijfers, null);
+  assert.ok((await c('GET', '/api/teams')).data.teams.every((t) => t.cijfers));
+
+  // Bas gaat uit het team: het dossier blijft van hem (eigenaar), maar nieuwe registraties voor die dienst kan hij niet meer maken.
+  await c('PUT', `/api/teams/${team}`, { naam: 'Team Spreekuur', diensten: [dienst], leden: [] });
+  assert.equal((await bas('GET', `/api/dossiers/${nieuw.data.dossier.id}`)).status, 200);
+  assert.equal((await bas('POST', '/api/dossiers', { soort: 'individueel', naam: 'Te Laat', dienst_id: dienst })).status, 403);
+
+  // De verantwoording splitst uit naar dienst en de inrichting is weer als bestand op te halen.
+  await c('POST', `/api/dossiers/${nieuw.data.dossier.id}/contacten`, { datum: dag(0), soort: 'gesprek', verslag: 'Kort gesprek.' });
+  const rapport = (await c('GET', `/api/rapportage?van=${dag(30)}&tot=${dag(0)}`)).data.rapport.find((r) => r.id === A);
+  assert.ok(rapport.output.perDienst.some((r) => r.naam === 'Spreekuur' && r.n === 1));
+  const uit = (await c('GET', '/api/opdracht/export')).data;
+  assert.ok(uit.diensten.some((d) => d.naam === 'Spreekuur' && d.hoofdactiviteit === 'A'));
+  assert.ok(uit.teams.some((t) => t.naam === 'Team Spreekuur' && t.diensten.includes('Spreekuur')));
 });

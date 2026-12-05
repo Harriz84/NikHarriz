@@ -10,6 +10,7 @@ const { openDatabase } = require('./db');
 const bev = require('./beveiliging');
 const { maakLive } = require('./live');
 const { maakApi, Fout } = require('./api');
+const { handelAf } = require('./afhandeling');
 
 const PUBLIEK = path.join(__dirname, '..', 'public');
 const TYPES = {
@@ -106,44 +107,24 @@ async function start(overschrijf = {}) {
     }
 
     try {
-      let gevonden = null;
-      let padBestaat = false;
-      for (const kandidaat of api.routes) {
-        const m = kandidaat.patroon.exec(url.pathname);
-        if (!m) continue;
-        padBestaat = true;
-        if (kandidaat.methode === req.method) { gevonden = { ...kandidaat, params: m.groups || {} }; break; }
-      }
-      if (!gevonden) throw new Fout(padBestaat ? 405 : 404, 'Onbekende handeling.');
-
-      const wijzigt = req.method !== 'GET';
-      // Een wijziging moet aantoonbaar van de werkplek zelf komen: zelfde herkomst én het sessiekenmerk.
-      if (wijzigt) {
+      // Een wijziging moet aantoonbaar van de werkplek zelf komen: zelfde herkomst én (verderop) het sessiekenmerk.
+      if (req.method !== 'GET') {
         const herkomst = req.headers.origin;
         if (herkomst && new URL(herkomst).host !== req.headers.host) throw new Fout(403, 'Verzoek van een andere herkomst geweigerd.');
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new Fout(415, 'Alleen JSON wordt geaccepteerd.');
       }
-      const ctx = {
-        req, res, url, ip, params: gevonden.params, gebruiker: null, sessie: null, body: {},
+      const { uitkomst, stroom } = await handelAf(api, {
+        methode: req.method, url, ip, req, res,
+        token: leesCookie(req, 'sw'), csrf: req.headers['x-csrf'],
+        leesBody: () => leesInvoer(req),
         zetSessie(token) {
           const delen = [`sw=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
           if (metTls) delen.push('Secure');
           if (!token) delen.push('Max-Age=0');
           res.setHeader('Set-Cookie', delen.join('; '));
         },
-      };
-      if (!gevonden.open) {
-        const sessie = api.leesSessie(leesCookie(req, 'sw'));
-        if (!sessie) throw new Fout(401, 'Je bent niet (meer) ingelogd.', 'sessie');
-        if (wijzigt && req.headers['x-csrf'] !== sessie.csrf) throw new Fout(403, 'Ongeldig sessiekenmerk. Laad de pagina opnieuw.');
-        if (sessie.gebruiker.moet_wijzigen && !gevonden.ookBijWijzigen) throw new Fout(403, 'Kies eerst een eigen wachtwoord.', 'wachtwoord');
-        ctx.sessie = sessie;
-        ctx.gebruiker = sessie.gebruiker;
-      }
-      if (wijzigt) ctx.body = await leesInvoer(req);
-
-      const uitkomst = await gevonden.handler(ctx);
-      if (gevonden.stroom) return undefined;
+      });
+      if (stroom) return undefined;
       if (uitkomst && uitkomst.inhoud !== undefined && uitkomst.type) {
         res.writeHead(200, {
           'Content-Type': uitkomst.type, 'Cache-Control': 'no-store',

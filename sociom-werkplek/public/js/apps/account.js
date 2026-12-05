@@ -1,5 +1,5 @@
 // Mijn account: wie ben ik in het systeem, en mijn wachtwoord wijzigen.
-import { activiteitNaam, api, h, knop, leeg, staat, toast, veld } from '../kern.js';
+import { api, h, knop, leeg, staat, teamNaam, toast, veld } from '../kern.js';
 
 const ROL_LABEL = { medewerker: 'Medewerker', coordinator: 'Coördinator', beheerder: 'Beheerder' };
 
@@ -32,7 +32,7 @@ export default {
     leeg(el, h('div', { class: 'app-vlak smal' },
       h('h2', {}, ik.naam),
       h('p', { class: 'stil' }, `${ik.gebruikersnaam} · ${ROL_LABEL[ik.rol]}`,
-        ik.rol === 'medewerker' ? ` · ${ik.activiteiten.map(activiteitNaam).join(', ') || 'nog geen hoofdactiviteit gekoppeld'}` : ''),
+        ik.rol === 'medewerker' ? ` · ${ik.teams.map(teamNaam).filter(Boolean).join(', ') || 'nog niet aan een team gekoppeld'}` : ''),
       h('h3', {}, 'Wachtwoord wijzigen'),
       wachtwoordFormulier(() => toast('Je wachtwoord is gewijzigd')),
       h('p', { class: 'stil' }, 'Je wordt automatisch uitgelogd als je een half uur niets doet. Sluit de werkplek af als je van je laptop wegloopt.')));

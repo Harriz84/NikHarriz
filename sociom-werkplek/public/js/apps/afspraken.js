@@ -1,5 +1,5 @@
 // Afspraken: alles wat is afgesproken, over alle dossiers heen. Wie doet wat, en wanneer?
-import { api, dagenTot, datumNL, deadlineTekst, h, keuzeknoppen, knop, leeg, meldFout, staat, toast, wieKiezer, wieTekst } from '../kern.js';
+import { api, bevestig, dagenTot, datumNL, deadlineTekst, h, keuzeknoppen, knop, leeg, meldFout, staat, toast, wieKiezer, wieTekst } from '../kern.js';
 
 function groep(a) {
   if (!a.deadline) return 'Zonder datum';
@@ -54,7 +54,7 @@ export default {
           ? h('span', { class: `datum-label${telaat ? ' telaat' : ''}` }, deadlineTekst(a.deadline))
           : h('span', { class: 'datum-label' }, a.status === 'vervallen' ? 'vervallen' : `afgerond ${datumNL(a.afgerond_op)}`),
         a.status === 'open' ? h('button', { type: 'button', class: 'link', title: 'Afspraak gaat niet meer door', onclick: async () => {
-          if (!window.confirm('Deze afspraak laten vervallen?')) return;
+          if (!(await bevestig('Deze afspraak laten vervallen?', { ja: 'Laten vervallen' }))) return;
           try { await api(`/api/afspraken/${a.id}`, { methode: 'PUT', body: { status: 'vervallen' } }); } catch (err) { meldFout(err); }
         } }, 'Vervalt') : null);
     }

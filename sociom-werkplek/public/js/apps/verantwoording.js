@@ -1,6 +1,6 @@
 // Verantwoording: de voortgangsnotitie per hoofdactiviteit. Tellen (uit de registratie) en vertellen
 // (signalen, ervaringen en de toelichting van de coördinator). Alleen opgetelde gegevens.
-import { SOORT_LABEL, api, datumNL, euro, h, keuzeknoppen, kies, knop, leeg, meldFout, staat, vandaag } from '../kern.js';
+import { api, bewaarBestand, datumNL, euro, h, keuzeknoppen, kies, knop, leeg, meldFout, PROEF, SOORT_LABEL, staat, vandaag } from '../kern.js';
 
 const toon = (g) => (g.klein ? '<5' : String(g.n));
 
@@ -22,7 +22,8 @@ function verdeling(titel, rijen, waardeVan = (r) => r.n, tekstVan = toon) {
 const BLOKKEN = {
   bereik: (r) => h('div', { class: 'blok' },
     h('div', { class: 'cijfers' }, cijfer(toon(r.bereik.uniek), 'unieke inwoners'), cijfer(String(r.bereik.deelnames), 'deelnames aan activiteiten')),
-    h('div', { class: 'verdelingen' }, verdeling('Unieke inwoners per kern', r.bereik.perKern), verdeling('Unieke inwoners per doelgroep', r.bereik.perDoelgroep))),
+    h('div', { class: 'verdelingen' }, verdeling('Unieke inwoners per kern', r.bereik.perKern), verdeling('Unieke inwoners per doelgroep', r.bereik.perDoelgroep),
+      r.bereik.perDienst.length > 1 ? verdeling('Unieke inwoners per dienst', r.bereik.perDienst) : null)),
   wachttijd: (r) => h('div', { class: 'blok' }, h('div', { class: 'cijfers' },
     cijfer(r.wachttijd.gemiddelde === null ? '–' : `${String(r.wachttijd.gemiddelde).replace('.', ',')} d`, 'gemiddelde wachttijd',
       r.wachttijd.teWeinig ? 'Te weinig starts om te tonen' : r.wachttijd.mediaan === null ? '' : `mediaan ${String(r.wachttijd.mediaan).replace('.', ',')} dagen`),
@@ -93,8 +94,12 @@ export default {
         keuzeknoppen([...['K1', 'K2', 'K3', 'K4'].map((k) => ({ waarde: k, label: k })), { waarde: 'jaar', label: 'Heel jaar' }], keuze.deel, (w) => { keuze.deel = w; laad(); }, { label: 'Periode' }),
         kies(staat.basis.hoofdactiviteiten.map((a) => ({ waarde: a.id, label: a.naam })), keuze.activiteit, { leegLabel: 'Alle hoofdactiviteiten', 'aria-label': 'Hoofdactiviteit', onchange: (e) => { keuze.activiteit = e.target.value; laad(); } }),
         h('span', { class: 'werkbalk-rek' }),
-        knop('Afdrukken of pdf', () => window.print(), { icoon: 'print' }),
-        staat.ik.rol === 'coordinator' ? h('a', { class: 'knop', href: `/api/export.csv?van=${p.van}&tot=${p.tot}&periode=${p.code}`, download: '' }, 'Cijfers voor Excel') : null);
+        PROEF ? null : knop('Afdrukken of pdf', () => window.print(), { icoon: 'print' }),
+        staat.ik.rol !== 'coordinator' ? null : PROEF
+          ? knop('Cijfers voor Excel', async () => {
+            try { bewaarBestand(`verantwoording-${p.van}-${p.tot}.csv`, await (await fetch(`/api/export.csv?van=${p.van}&tot=${p.tot}&periode=${p.code}`)).text()); } catch (err) { meldFout(err); }
+          })
+          : h('a', { class: 'knop', href: `/api/export.csv?van=${p.van}&tot=${p.tot}&periode=${p.code}`, download: '' }, 'Cijfers voor Excel'));
     }
 
     leeg(el, h('div', { class: 'app-vlak afdrukbaar' }, balk, rapportVak));

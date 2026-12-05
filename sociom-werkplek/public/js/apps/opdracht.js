@@ -1,5 +1,5 @@
 // Opdracht: wat vraagt de gemeente, wanneer moet wat geleverd worden, en hoe komt dat uit de registratie?
-import { api, dagenTot, datumNL, euro, h, keuzeknoppen, kies, knop, leeg, meldFout, staat, toast, veld } from '../kern.js';
+import { api, bevestig, bewaarBestand, dagenTot, datumNL, euro, h, keuzeknoppen, kies, knop, leeg, meldFout, staat, toast, veld } from '../kern.js';
 
 // Per bouwsteen: waar de medewerker het vastlegt. Zo is zichtbaar dat er niets dubbel geregistreerd hoeft te worden.
 export const HOE = {
@@ -58,6 +58,7 @@ export default {
         return leeg(inhoud, h('div', { class: 'leeg-staat' }, h('h3', {}, 'De opdracht is nog niet ingericht'),
           h('p', {}, magInrichten ? 'Ga naar "Inrichten" om de hoofdactiviteiten, thema\'s en leverdata vast te leggen of uit een bestand te laden.' : 'Vraag de coördinator om de opdracht in te richten.')));
       }
+      const dienstenVan = (id) => (data.diensten || []).filter((d) => d.actief && d.hoofdactiviteit_id === id).map((d) => d.naam).join(' · ');
       return leeg(inhoud,
         h('header', { class: 'opdracht-kop' },
           h('div', {}, h('h2', {}, o.naam || 'Opdracht'), h('p', { class: 'stil' }, [o.opdrachtgever, o.jaar].filter(Boolean).join(' · '))),
@@ -67,12 +68,13 @@ export default {
         h('div', { class: 'tabel-wrap' }, h('table', { class: 'tabel' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Hoofdactiviteit'), h('th', {}, 'Doel'), h('th', {}, `Prioriteit ${o.jaar}`), totaal ? h('th', { class: 'getal' }, 'Indicatief budget') : null)),
           h('tbody', {}, actief.map((a) => h('tr', {},
-            h('th', { scope: 'row' }, a.naam), h('td', {}, a.doel || '–'), h('td', {}, a.prioriteit || '–'),
+            h('th', { scope: 'row' }, a.naam, dienstenVan(a.id) ? h('small', { class: 'onder-naam' }, dienstenVan(a.id)) : null), h('td', {}, a.doel || '–'), h('td', {}, a.prioriteit || '–'),
             totaal ? h('td', { class: 'getal' }, euro(a.budget), h('small', {}, ` ${Math.round(a.budget / totaal * 1000) / 10}%`)) : null))))),
         h('h3', {}, 'Waarover verantwoorden we, en waar leg je het vast?'),
         data.themas.length ? h('div', { class: 'thema-raster' }, data.themas.map((t) => h('section', { class: 'kaart thema-kaart' },
           h('h4', {}, t.naam), t.toelichting ? h('p', {}, t.toelichting) : null,
           h('ul', { class: 'hoe-lijst' }, t.indicatoren.map((i) => h('li', {}, h('strong', {}, data.indicatoren[i]), h('span', {}, HOE[i] || ''))))))) : h('p', { class: 'stil' }, 'Er zijn nog geen verantwoordingsthema\'s ingericht.'),
+        h('p', { class: 'stil' }, 'Onder elke hoofdactiviteit staan de diensten die eronder vallen. Een medewerker kiest bij het registreren de dienst; de hoofdactiviteit volgt daaruit. Diensten en teams beheer je in de app Teams.'),
         h('p', { class: 'stil' }, 'Rapportages bevatten alleen opgetelde gegevens. Aantallen kleiner dan 5 worden niet getoond.'));
     }
 
@@ -176,7 +178,7 @@ export default {
               if (!bestand.files[0]) return toast('Kies eerst een bestand.', 'fout');
               try {
                 const inhoudBestand = JSON.parse(await bestand.files[0].text());
-                if (!window.confirm('De inrichting van de opdracht wordt vervangen door dit bestand. Doorgaan?')) return undefined;
+                if (!(await bevestig('De inrichting van de opdracht, de diensten en de teams worden bijgewerkt vanuit dit bestand. Doorgaan?', { ja: 'Laden' }))) return undefined;
                 data = await api('/api/opdracht/import', { methode: 'POST', body: inhoudBestand });
                 toast('Inrichting geladen');
                 tab = 'overzicht';
@@ -185,10 +187,7 @@ export default {
             }, { soort: 'primair' }),
             knop('Huidige inrichting downloaden', async () => {
               try {
-                const blob = new Blob([JSON.stringify(await api('/api/opdracht/export'), null, 2)], { type: 'application/json' });
-                const link = h('a', { href: URL.createObjectURL(blob), download: `opdracht-${o.jaar}.json` });
-                link.click();
-                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+                bewaarBestand(`opdracht-${o.jaar}.json`, JSON.stringify(await api('/api/opdracht/export'), null, 2), 'application/json');
               } catch (err) { meldFout(err); }
             }, { icoon: 'download' }))),
         h('form', { class: 'formulier paneel', onsubmit: async (e) => {

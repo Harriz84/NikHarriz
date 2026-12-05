@@ -58,6 +58,11 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
       `SELECT d.${veld} naam, COUNT(DISTINCT d.id) n FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
        WHERE d.soort = 'individueel' AND d.hoofdactiviteit_id = ? AND c.datum BETWEEN ? AND ?
        GROUP BY d.${veld} ORDER BY n DESC, naam`, id, van, tot).map((r) => ({ naam: leeg(r.naam), n: r.n })), kleinGetal);
+    const perDienst = onderdruk(alle(
+      `SELECT COALESCE(s.naam, 'Onbekend') naam, COUNT(DISTINCT d.id) n FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
+       LEFT JOIN diensten s ON s.id = d.dienst_id
+       WHERE d.soort = 'individueel' AND d.hoofdactiviteit_id = ? AND c.datum BETWEEN ? AND ?
+       GROUP BY 1 ORDER BY n DESC, naam`, id, van, tot), kleinGetal);
     const collectief = een(
       `SELECT COUNT(*) momenten, COALESCE(SUM(c.deelnemers), 0) deelnames FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
        WHERE d.soort = 'collectief' AND c.soort NOT IN (${overleg}) AND d.hoofdactiviteit_id = ? AND c.datum BETWEEN ? AND ?`, id, van, tot);
@@ -114,6 +119,10 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
     const perSoort = alle(
       `SELECT c.soort naam, COUNT(*) n FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
        WHERE d.hoofdactiviteit_id = ? AND c.datum BETWEEN ? AND ? GROUP BY c.soort ORDER BY n DESC`, id, van, tot);
+    const contactenPerDienst = alle(
+      `SELECT COALESCE(s.naam, 'Onbekend') naam, COUNT(*) n FROM contacten c JOIN dossiers d ON d.id = c.dossier_id
+       LEFT JOIN diensten s ON s.id = d.dienst_id
+       WHERE d.hoofdactiviteit_id = ? AND c.datum BETWEEN ? AND ? GROUP BY 1 ORDER BY n DESC, naam`, id, van, tot);
     const tel = (sql) => een(sql, id, van, tot).n;
     const afspraken = een(
       `SELECT COUNT(*) gemaakt, COALESCE(SUM(a.status = 'nagekomen'), 0) nagekomen FROM afspraken a JOIN dossiers d ON d.id = a.dossier_id
@@ -130,6 +139,7 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
         uniek: getal(uniek, kleinGetal),
         perKern: uniekPer('kern'),
         perDoelgroep: uniekPer('doelgroep'),
+        perDienst,
         deelnames: collectief.deelnames,
       },
       wachttijd: {
@@ -150,6 +160,7 @@ function bereken(db, { van, tot, periode = '', kleinGetal = 5 }) {
       signalen: { aantal: signalen.length, perAard, items: signalen },
       output: {
         perSoort,
+        perDienst: contactenPerDienst,
         contacten: som(perSoort),
         nieuw: getal(tel(`SELECT COUNT(*) n FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND aangemeld_op BETWEEN ? AND ?`), kleinGetal),
         afgesloten: getal(tel(`SELECT COUNT(*) n FROM dossiers WHERE soort = 'individueel' AND hoofdactiviteit_id = ? AND afgesloten_op BETWEEN ? AND ?`), kleinGetal),
@@ -170,6 +181,7 @@ function naarCsv(rapport, { van, tot, kleinGetal = 5 }) {
     rij('Bereik', 'Unieke inwoners', 'Totaal', w(h.bereik.uniek));
     h.bereik.perKern.forEach((r) => rij('Bereik', 'Unieke inwoners', `Kern: ${r.naam}`, w(r)));
     h.bereik.perDoelgroep.forEach((r) => rij('Bereik', 'Unieke inwoners', `Doelgroep: ${r.naam}`, w(r)));
+    h.bereik.perDienst.forEach((r) => rij('Bereik', 'Unieke inwoners', `Dienst: ${r.naam}`, w(r)));
     rij('Bereik', 'Deelnames collectief', 'Totaal', h.bereik.deelnames);
     rij('Wachttijd', 'Gestart na aanmelding', 'Aantal', h.wachttijd.gestart);
     rij('Wachttijd', 'Gemiddelde wachttijd (dagen)', '', h.wachttijd.gemiddelde);
@@ -190,6 +202,7 @@ function naarCsv(rapport, { van, tot, kleinGetal = 5 }) {
     rij('Signalering', 'Signalen', 'Totaal', h.signalen.aantal);
     h.signalen.perAard.forEach((r) => rij('Signalering', 'Signalen', `Aard: ${r.naam}`, r.n));
     h.output.perSoort.forEach((r) => rij('Output', 'Contactmomenten en activiteiten', r.naam, r.n));
+    h.output.perDienst.forEach((r) => rij('Output', 'Contactmomenten en activiteiten', `Dienst: ${r.naam}`, r.n));
     rij('Output', 'Nieuwe aanmeldingen', '', w(h.output.nieuw));
     rij('Output', 'Afgesloten', '', w(h.output.afgesloten));
     if (h.voortgang.besteding !== null && h.voortgang.besteding !== undefined) {

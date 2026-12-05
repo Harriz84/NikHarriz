@@ -1,5 +1,5 @@
 // Portal: het startscherm. Wat moet ik vandaag doen, wie wacht er, wat gebeurt er nu?
-import { activiteitNaam, api, datumNL, deadlineTekst, dagenTot, h, icoon, knop, leeg, meldFout, staat, tijdNL, toast, veld } from '../kern.js';
+import { activiteitNaam, api, bevestig, datumNL, deadlineTekst, dagenTot, dienstNaam, h, icoon, knop, leeg, meldFout, staat, tijdNL, toast, veld } from '../kern.js';
 
 function groet() {
   const uur = new Date().getHours();
@@ -90,13 +90,13 @@ export default {
 
         leeg(wachtVak, d.wachtend.length ? h('ul', { class: 'rij-lijst' }, d.wachtend.slice(0, 6).map((w) => h('li', {},
           h('button', { type: 'button', class: 'rij-knop', onclick: () => ctx.open('registratie', { dossier: w.id, actie: 'contact' }) },
-            h('span', { class: 'rij-titel' }, w.naam), h('small', {}, [activiteitNaam(w.hoofdactiviteit_id), w.kern].filter(Boolean).join(' · ')),
+            h('span', { class: 'rij-titel' }, w.naam), h('small', {}, [dienstNaam(w.dienst_id) || activiteitNaam(w.hoofdactiviteit_id), w.kern].filter(Boolean).join(' · ')),
             h('span', { class: `datum-label${w.dagen > 7 ? ' telaat' : ''}` }, w.dagen === 0 ? 'vandaag aangemeld' : `${w.dagen} ${w.dagen === 1 ? 'dag' : 'dagen'}`)))))
           : h('p', { class: 'stil' }, 'Niemand wacht op een eerste contact.'));
 
         leeg(recentVak, d.recent.length ? h('ul', { class: 'rij-lijst' }, d.recent.map((r) => h('li', {},
           h('button', { type: 'button', class: 'rij-knop', onclick: () => ctx.open('registratie', { dossier: r.id }) },
-            h('span', { class: 'rij-titel' }, r.naam), h('small', {}, [activiteitNaam(r.hoofdactiviteit_id), r.kern].filter(Boolean).join(' · '))))))
+            h('span', { class: 'rij-titel' }, r.naam), h('small', {}, [dienstNaam(r.dienst_id) || activiteitNaam(r.hoofdactiviteit_id), r.kern].filter(Boolean).join(' · '))))))
           : h('p', { class: 'stil' }, 'Je hebt nog geen dossiers. Begin met "Nieuwe aanmelding".'));
 
         const magPlaatsen = staat.ik.rol !== 'medewerker';
@@ -104,7 +104,7 @@ export default {
           h('h4', {}, b.titel), h('p', {}, b.tekst),
           h('small', {}, `${b.auteur} · ${datumNL(b.aangemaakt)}`,
             magPlaatsen ? h('button', { type: 'button', class: 'link', onclick: async () => {
-              if (!window.confirm('Deze mededeling verwijderen?')) return;
+              if (!(await bevestig('Deze mededeling verwijderen?', { ja: 'Verwijderen' }))) return;
               try { await api(`/api/berichten/${b.id}`, { methode: 'DELETE' }); } catch (err) { meldFout(err); }
             } }, 'Verwijderen') : null)))
           : h('p', { class: 'stil' }, 'Geen mededelingen.'), magPlaatsen ? tekenBerichtFormulier() : null);

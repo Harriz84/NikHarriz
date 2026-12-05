@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS gebruikers(
   gebruikersnaam TEXT NOT NULL UNIQUE COLLATE NOCASE,
   naam TEXT NOT NULL,
   rol TEXT NOT NULL CHECK(rol IN ('medewerker','coordinator','beheerder')),
-  activiteiten TEXT NOT NULL DEFAULT '[]',
+  teams TEXT NOT NULL DEFAULT '[]',
   wachtwoord TEXT NOT NULL,
   actief INTEGER NOT NULL DEFAULT 1,
   moet_wijzigen INTEGER NOT NULL DEFAULT 1,
@@ -36,6 +36,23 @@ CREATE TABLE IF NOT EXISTS hoofdactiviteiten(
   prioriteit TEXT NOT NULL DEFAULT '',
   budget REAL NOT NULL DEFAULT 0,
   volgorde INTEGER NOT NULL DEFAULT 0,
+  actief INTEGER NOT NULL DEFAULT 1
+);
+-- De eigen organisatie: diensten (wat bieden we aan) en teams (wie doet het).
+-- Elke dienst valt onder één hoofdactiviteit, zodat de verantwoording vanzelf klopt.
+CREATE TABLE IF NOT EXISTS diensten(
+  id INTEGER PRIMARY KEY,
+  naam TEXT NOT NULL UNIQUE,
+  hoofdactiviteit_id INTEGER NOT NULL REFERENCES hoofdactiviteiten(id),
+  omschrijving TEXT NOT NULL DEFAULT '',
+  volgorde INTEGER NOT NULL DEFAULT 0,
+  actief INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS teams(
+  id INTEGER PRIMARY KEY,
+  naam TEXT NOT NULL UNIQUE,
+  omschrijving TEXT NOT NULL DEFAULT '',
+  diensten TEXT NOT NULL DEFAULT '[]',
   actief INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS themas(
@@ -71,6 +88,8 @@ CREATE TABLE IF NOT EXISTS dossiers(
   id INTEGER PRIMARY KEY,
   soort TEXT NOT NULL CHECK(soort IN ('individueel','collectief')),
   hoofdactiviteit_id INTEGER NOT NULL REFERENCES hoofdactiviteiten(id),
+  dienst_id INTEGER REFERENCES diensten(id),
+  team_id INTEGER REFERENCES teams(id),
   naam_v TEXT NOT NULL,
   geboortejaar INTEGER,
   contact_v TEXT NOT NULL DEFAULT '',
@@ -88,6 +107,7 @@ CREATE TABLE IF NOT EXISTS dossiers(
   gewijzigd TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dossiers_activiteit ON dossiers(hoofdactiviteit_id, status);
+CREATE INDEX IF NOT EXISTS dossiers_team ON dossiers(team_id, status);
 
 CREATE TABLE IF NOT EXISTS contacten(
   id INTEGER PRIMARY KEY,
@@ -196,4 +216,4 @@ function transactie(db, werk) {
   }
 }
 
-module.exports = { openDatabase, transactie };
+module.exports = { openDatabase, transactie, SCHEMA };

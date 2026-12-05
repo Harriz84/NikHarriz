@@ -1,6 +1,6 @@
 'use strict';
 // Alle handelingen van de werkplek: inloggen, dossiers, verslagen, afspraken, signalen,
-// de opdracht van de gemeente, verantwoording en beheer.
+// de opdracht van de gemeente, teams en diensten, verantwoording en beheer.
 const fs = require('node:fs');
 const path = require('node:path');
 const { transactie } = require('./db');
@@ -80,10 +80,22 @@ function maakApi({ db, kluis, live, config }) {
   };
   const opdracht = () => ({ ...OPDRACHT_LEEG, ...instelling('opdracht', {}) });
   const activiteitBestaat = (id) => !!q('SELECT 1 FROM hoofdactiviteiten WHERE id = ?').get(id);
-  const gebruikerUit = (g) => ({
-    id: g.id, gebruikersnaam: g.gebruikersnaam, naam: g.naam, rol: g.rol,
-    activiteiten: JSON.parse(g.activiteiten), moet_wijzigen: !!g.moet_wijzigen,
-  });
+  const ids = (waarde) => { try { return JSON.parse(waarde || '[]').filter(Number.isInteger); } catch { return []; } };
+  const alleTeams = () => q('SELECT * FROM teams ORDER BY naam').all().map((t) => ({ ...t, diensten: ids(t.diensten), actief: !!t.actief }));
+  const alleDiensten = () => q('SELECT * FROM diensten ORDER BY volgorde, naam').all().map((d) => ({ ...d, actief: !!d.actief }));
+  // De hoofdactiviteiten waar iemand via zijn teams en hun diensten voor werkt.
+  function activiteitenVan(teamIds) {
+    const teams = alleTeams().filter((t) => t.actief && teamIds.includes(t.id));
+    const dienstIds = new Set(teams.flatMap((t) => t.diensten));
+    return [...new Set(alleDiensten().filter((d) => d.actief && dienstIds.has(d.id)).map((d) => d.hoofdactiviteit_id))];
+  }
+  const gebruikerUit = (g) => {
+    const teams = ids(g.teams);
+    return {
+      id: g.id, gebruikersnaam: g.gebruikersnaam, naam: g.naam, rol: g.rol,
+      teams, activiteiten: activiteitenVan(teams), moet_wijzigen: !!g.moet_wijzigen,
+    };
+  };
 
   // Seintje naar alle open werkplekken, plus een regel in de activiteitenlijst.
   // In de tekst staan nooit namen van inwoners.
@@ -101,19 +113,19 @@ function maakApi({ db, kluis, live, config }) {
   function eisRol(ctx, ...rollen) {
     if (!rollen.includes(ctx.gebruiker.rol)) throw new Fout(403, 'Je hebt hier geen rechten voor.');
   }
-  // Wie mag in een dossier? De coördinator, de eigenaar en collega's van dezelfde hoofdactiviteit.
+  // Wie mag in een dossier? De coördinator, de eigenaar en de collega's van het team waar het dossier bij hoort.
   // De beheerder regelt accounts en techniek en ziet bewust geen dossiers.
   function magDossier(g, d) {
     if (g.rol === 'coordinator') return true;
     if (g.rol !== 'medewerker') return false;
-    return d.eigenaar_id === g.id || g.activiteiten.includes(d.hoofdactiviteit_id);
+    return d.eigenaar_id === g.id || (d.team_id !== null && d.team_id !== undefined && g.teams.includes(d.team_id));
   }
   function dossierFilter(g, alias = 'd') {
     if (g.rol === 'coordinator') return { sql: '1=1', p: [] };
     if (g.rol !== 'medewerker') return { sql: '1=0', p: [] };
-    const ids = g.activiteiten.filter(Number.isInteger);
-    const inLijst = ids.length ? ` OR ${alias}.hoofdactiviteit_id IN (${ids.map(() => '?').join(',')})` : '';
-    return { sql: `(${alias}.eigenaar_id = ?${inLijst})`, p: [g.id, ...ids] };
+    const teams = g.teams.filter(Number.isInteger);
+    const inLijst = teams.length ? ` OR ${alias}.team_id IN (${teams.map(() => '?').join(',')})` : '';
+    return { sql: `(${alias}.eigenaar_id = ?${inLijst})`, p: [g.id, ...teams] };
   }
   function haalDossier(ctx, id) {
     const d = q('SELECT * FROM dossiers WHERE id = ?').get(Number(id));
@@ -121,7 +133,8 @@ function maakApi({ db, kluis, live, config }) {
     return d;
   }
   const dossierUit = (d) => ({
-    id: d.id, soort: d.soort, hoofdactiviteit_id: d.hoofdactiviteit_id, naam: kluis.ontsleutel(d.naam_v),
+    id: d.id, soort: d.soort, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id, team_id: d.team_id,
+    naam: kluis.ontsleutel(d.naam_v),
     geboortejaar: d.geboortejaar, contact: kluis.ontsleutel(d.contact_v), vraag: kluis.ontsleutel(d.vraag_v),
     kern: d.kern, doelgroep: d.doelgroep, verwezen_door: d.verwezen_door, eigenaar_id: d.eigenaar_id,
     status: d.status, aangemeld_op: d.aangemeld_op, afgesloten_op: d.afgesloten_op, afsluitreden: d.afsluitreden,
@@ -180,6 +193,8 @@ function maakApi({ db, kluis, live, config }) {
     return {
       opdracht: opdracht(),
       hoofdactiviteiten: q('SELECT id, naam, doel, prioriteit FROM hoofdactiviteiten WHERE actief = 1 ORDER BY volgorde, id').all(),
+      diensten: alleDiensten().filter((d) => d.actief).map(({ id, naam, hoofdactiviteit_id }) => ({ id, naam, hoofdactiviteit_id })),
+      teams: alleTeams().filter((t) => t.actief).map(({ id, naam, diensten }) => ({ id, naam, diensten })),
       collegas: q('SELECT id, naam FROM gebruikers WHERE actief = 1 ORDER BY naam').all(),
       soorten: SOORTEN,
     };
@@ -278,12 +293,13 @@ function maakApi({ db, kluis, live, config }) {
     const wachtend = q(`SELECT d.* FROM dossiers d WHERE ${f.sql} AND d.soort = 'individueel' AND d.status = 'aangemeld'
         AND NOT EXISTS (SELECT 1 FROM contacten c WHERE c.dossier_id = d.id) ORDER BY d.aangemeld_op LIMIT 50`).all(...f.p)
       .map((d) => ({
-        id: d.id, naam: kluis.ontsleutel(d.naam_v), kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, aangemeld_op: d.aangemeld_op,
+        id: d.id, naam: kluis.ontsleutel(d.naam_v), kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id,
+        team_id: d.team_id, aangemeld_op: d.aangemeld_op,
         dagen: Math.max(0, Math.round((Date.parse(vandaag()) - Date.parse(d.aangemeld_op)) / 86400000)),
       }));
     const recent = g.rol === 'beheerder' ? [] : q(`SELECT d.* FROM dossiers d WHERE d.eigenaar_id = ? AND d.status <> 'afgesloten'
         ORDER BY d.gewijzigd DESC LIMIT 6`).all(g.id)
-      .map((d) => ({ id: d.id, naam: kluis.ontsleutel(d.naam_v), soort: d.soort, kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id }));
+      .map((d) => ({ id: d.id, naam: kluis.ontsleutel(d.naam_v), soort: d.soort, kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id }));
     return {
       afspraken: mijnAfspraken, wachtend, recent,
       berichten: q(`SELECT b.id, b.titel, b.tekst, b.aangemaakt, u.naam auteur FROM berichten b JOIN gebruikers u ON u.id = b.auteur_id
@@ -308,6 +324,10 @@ function maakApi({ db, kluis, live, config }) {
     else if (status === 'afgesloten') waar.push("d.status = 'afgesloten'");
     const soort = ctx.url.searchParams.get('soort');
     if (soort === 'individueel' || soort === 'collectief') { waar.push('d.soort = ?'); p.push(soort); }
+    const team = geheel(ctx.url.searchParams.get('team'), 1, 1e9);
+    if (team) { waar.push('d.team_id = ?'); p.push(team); }
+    const dienst = geheel(ctx.url.searchParams.get('dienst'), 1, 1e9);
+    if (dienst) { waar.push('d.dienst_id = ?'); p.push(dienst); }
     const rijen = q(`SELECT d.*,
         (SELECT MAX(datum) FROM contacten c WHERE c.dossier_id = d.id) laatste_contact,
         (SELECT COUNT(*) FROM afspraken a WHERE a.dossier_id = d.id AND a.status = 'open') open_afspraken
@@ -317,7 +337,7 @@ function maakApi({ db, kluis, live, config }) {
       const naam = kluis.ontsleutel(d.naam_v);
       if (zoek && !`${naam} ${d.kern}`.toLowerCase().includes(zoek)) continue;
       uit.push({
-        id: d.id, soort: d.soort, naam, kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, status: d.status,
+        id: d.id, soort: d.soort, naam, kern: d.kern, hoofdactiviteit_id: d.hoofdactiviteit_id, dienst_id: d.dienst_id, team_id: d.team_id, status: d.status,
         eigenaar_id: d.eigenaar_id, aangemeld_op: d.aangemeld_op, laatste_contact: d.laatste_contact, open_afspraken: d.open_afspraken,
       });
       if (uit.length >= 300) break;
@@ -327,14 +347,24 @@ function maakApi({ db, kluis, live, config }) {
 
   function leesDossier(b, ctx, bestaand = null) {
     const soort = bestaand ? bestaand.soort : keuze(b.soort, ['individueel', 'collectief'], 'Soort dossier');
-    const activiteit = geheel(b.hoofdactiviteit_id, 1, 1e9, { naam: 'Hoofdactiviteit' });
-    if (!activiteit || !activiteitBestaat(activiteit)) throw new Fout(400, 'Kies een hoofdactiviteit.');
-    if (ctx.gebruiker.rol === 'medewerker' && !ctx.gebruiker.activiteiten.includes(activiteit) && (!bestaand || bestaand.hoofdactiviteit_id !== activiteit)) {
-      throw new Fout(403, 'Je kunt alleen registreren binnen je eigen hoofdactiviteiten.');
-    }
+    // De medewerker kiest een dienst; de hoofdactiviteit en het team volgen daaruit.
+    const g = ctx.gebruiker;
+    const dienstId = geheel(b.dienst_id, 1, 1e9, { naam: 'Dienst' });
+    const dienst = dienstId ? q('SELECT * FROM diensten WHERE id = ?').get(dienstId) : null;
+    const ongewijzigd = !!bestaand && bestaand.dienst_id === dienstId;
+    if (!dienst || (!dienst.actief && !ongewijzigd)) throw new Fout(400, 'Kies een dienst.');
+    const teams = alleTeams().filter((t) => t.actief && t.diensten.includes(dienst.id));
+    const eigen = teams.filter((t) => g.teams.includes(t.id));
+    if (g.rol === 'medewerker' && !eigen.length && !ongewijzigd) throw new Fout(403, 'Je kunt alleen registreren voor de diensten van je eigen team.');
+    let teamId = geheel(b.team_id, 1, 1e9, { naam: 'Team' });
+    if (teamId) {
+      const magTeam = g.rol === 'coordinator' ? teams.some((t) => t.id === teamId) : eigen.some((t) => t.id === teamId);
+      if (!magTeam && !(bestaand && bestaand.team_id === teamId && ongewijzigd)) throw new Fout(400, 'Dit team levert deze dienst niet, of je zit niet in dit team.');
+    } else if (ongewijzigd) teamId = bestaand.team_id;
+    else teamId = (eigen[0] || teams[0] || { id: null }).id;
     const jaar = new Date().getFullYear();
     return {
-      soort, hoofdactiviteit_id: activiteit,
+      soort, hoofdactiviteit_id: dienst.hoofdactiviteit_id, dienst_id: dienst.id, team_id: teamId,
       naam: tekst(b.naam, 200, { verplicht: true, naam: 'Naam' }),
       geboortejaar: soort === 'individueel' ? geheel(b.geboortejaar, 1900, jaar, { naam: 'Geboortejaar' }) : null,
       contact: tekst(b.contact, 300),
@@ -351,9 +381,9 @@ function maakApi({ db, kluis, live, config }) {
     const d = leesDossier(ctx.body, ctx);
     if (d.aangemeld_op > vandaag()) throw new Fout(400, 'De datum van aanmelding kan niet in de toekomst liggen.');
     const t = nu();
-    const id = q(`INSERT INTO dossiers(soort, hoofdactiviteit_id, naam_v, geboortejaar, contact_v, vraag_v, kern, doelgroep, verwezen_door,
-        eigenaar_id, status, aangemeld_op, aangemaakt, gewijzigd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(d.soort, d.hoofdactiviteit_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag),
+    const id = q(`INSERT INTO dossiers(soort, hoofdactiviteit_id, dienst_id, team_id, naam_v, geboortejaar, contact_v, vraag_v, kern, doelgroep, verwezen_door,
+        eigenaar_id, status, aangemeld_op, aangemaakt, gewijzigd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(d.soort, d.hoofdactiviteit_id, d.dienst_id, d.team_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag),
         d.kern, d.doelgroep, d.verwezen_door, ctx.gebruiker.id, d.soort === 'collectief' ? 'actief' : 'aangemeld', d.aangemeld_op, t, t).lastInsertRowid;
     audit(ctx, 'dossier aangemaakt', 'dossier', Number(id));
     const nieuw = q('SELECT * FROM dossiers WHERE id = ?').get(id);
@@ -381,9 +411,9 @@ function maakApi({ db, kluis, live, config }) {
       if (!q("SELECT 1 FROM gebruikers WHERE id = ? AND actief = 1 AND rol <> 'beheerder'").get(nieuweEigenaar)) throw new Fout(400, 'Onbekende collega.');
       eigenaar = nieuweEigenaar;
     }
-    q(`UPDATE dossiers SET hoofdactiviteit_id = ?, naam_v = ?, geboortejaar = ?, contact_v = ?, vraag_v = ?, kern = ?, doelgroep = ?,
+    q(`UPDATE dossiers SET hoofdactiviteit_id = ?, dienst_id = ?, team_id = ?, naam_v = ?, geboortejaar = ?, contact_v = ?, vraag_v = ?, kern = ?, doelgroep = ?,
         verwezen_door = ?, aangemeld_op = ?, eigenaar_id = ?, versie = versie + 1, gewijzigd = ? WHERE id = ?`)
-      .run(d.hoofdactiviteit_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag), d.kern,
+      .run(d.hoofdactiviteit_id, d.dienst_id, d.team_id, kluis.versleutel(d.naam), d.geboortejaar, kluis.versleutel(d.contact), kluis.versleutel(d.vraag), d.kern,
         d.doelgroep, d.verwezen_door, d.aangemeld_op, eigenaar, nu(), oud.id);
     audit(ctx, 'dossier gewijzigd', 'dossier', oud.id);
     const nieuw = q('SELECT * FROM dossiers WHERE id = ?').get(oud.id);
@@ -476,12 +506,12 @@ function maakApi({ db, kluis, live, config }) {
     const g = ctx.gebruiker;
     const mijn = ctx.url.searchParams.get('mijn') !== '0';
     const status = ctx.url.searchParams.get('status') === 'afgerond' ? "a.status <> 'open'" : "a.status = 'open'";
-    const rijen = q(`SELECT a.*, d.naam_v, d.eigenaar_id d_eigenaar, d.hoofdactiviteit_id d_activiteit FROM afspraken a
+    const rijen = q(`SELECT a.*, d.naam_v, d.eigenaar_id d_eigenaar, d.team_id d_team FROM afspraken a
         LEFT JOIN dossiers d ON d.id = a.dossier_id WHERE ${status} ${mijn ? 'AND a.eigenaar_id = ?' : ''}
         ORDER BY a.deadline IS NULL, a.deadline, a.id LIMIT 1000`).all(...(mijn ? [g.id] : []));
     const uit = [];
     for (const a of rijen) {
-      const d = a.dossier_id ? { id: a.dossier_id, eigenaar_id: a.d_eigenaar, hoofdactiviteit_id: a.d_activiteit } : null;
+      const d = a.dossier_id ? { id: a.dossier_id, eigenaar_id: a.d_eigenaar, team_id: a.d_team } : null;
       const magZien = magAfspraak(g, a, d);
       if (!magZien && a.eigenaar_id !== g.id) continue;
       // Een afspraak op jouw naam zie je altijd; de naam van het dossier alleen als je in dat dossier mag.
@@ -575,6 +605,7 @@ function maakApi({ db, kluis, live, config }) {
   const opdrachtVolledig = () => ({
     opdracht: opdracht(),
     hoofdactiviteiten: q('SELECT * FROM hoofdactiviteiten ORDER BY volgorde, id').all(),
+    diensten: alleDiensten(),
     themas: q('SELECT * FROM themas ORDER BY volgorde, id').all().map((t) => ({ ...t, indicatoren: JSON.parse(t.indicatoren) })),
     leveringen: q('SELECT * FROM leveringen ORDER BY datum IS NULL, datum, id').all(),
     indicatoren: INDICATOREN,
@@ -618,6 +649,7 @@ function maakApi({ db, kluis, live, config }) {
     if (q('SELECT 1 FROM hoofdactiviteiten WHERE naam = ?').get(a.naam)) throw new Fout(400, 'Er bestaat al een hoofdactiviteit met deze naam.');
     const volgorde = q('SELECT COALESCE(MAX(volgorde), 0) + 1 v FROM hoofdactiviteiten').get().v;
     q('INSERT INTO hoofdactiviteiten(naam, doel, prioriteit, budget, volgorde) VALUES (?,?,?,?,?)').run(a.naam, a.doel, a.prioriteit, a.budget, volgorde);
+    zorgVoorDiensten();
     audit(ctx, 'hoofdactiviteit toegevoegd', 'opdracht', null, a.naam);
     sein('opdracht', { door: ctx.gebruiker });
     return opdrachtVolledig();
@@ -650,6 +682,13 @@ function maakApi({ db, kluis, live, config }) {
       datum: datum(l.datum), moment: tekst(l.moment, 120), omschrijving: tekst(l.omschrijving, 1000, { verplicht: true, naam: 'Omschrijving van de levering' }),
       overleg: tekst(l.overleg, 200),
     }));
+    const diensten = (Array.isArray(b.diensten) ? b.diensten : []).slice(0, 200).map((d) => ({
+      naam: tekst(d.naam, 120, { verplicht: true, naam: 'Naam van de dienst' }), hoofdactiviteit: tekst(d.hoofdactiviteit, 120, { verplicht: true, naam: 'Hoofdactiviteit van de dienst' }),
+      omschrijving: tekst(d.omschrijving, 500),
+    }));
+    const teams = (Array.isArray(b.teams) ? b.teams : []).slice(0, 100).map((t) => ({
+      naam: tekst(t.naam, 120, { verplicht: true, naam: 'Naam van het team' }), omschrijving: tekst(t.omschrijving, 500), diensten: lijst(t.diensten),
+    }));
     transactie(db, () => {
       bewaarInstelling('opdracht', nieuw);
       activiteiten.forEach((a, i) => {
@@ -665,8 +704,28 @@ function maakApi({ db, kluis, live, config }) {
         q('DELETE FROM leveringen WHERE geleverd_op IS NULL').run();
         for (const l of leveringen) q('INSERT INTO leveringen(datum, moment, omschrijving, overleg) VALUES (?,?,?,?)').run(l.datum, l.moment, l.omschrijving, l.overleg);
       }
+      // Diensten en teams: op naam bijwerken, zodat bestaande dossiers en medewerkers gekoppeld blijven.
+      diensten.forEach((d, i) => {
+        const h = q('SELECT id FROM hoofdactiviteiten WHERE naam = ?').get(d.hoofdactiviteit);
+        if (!h) throw new Fout(400, `De dienst "${d.naam}" verwijst naar een onbekende hoofdactiviteit: ${d.hoofdactiviteit}.`);
+        q(`INSERT INTO diensten(naam, hoofdactiviteit_id, omschrijving, volgorde, actief) VALUES (?,?,?,?,1)
+           ON CONFLICT(naam) DO UPDATE SET hoofdactiviteit_id = excluded.hoofdactiviteit_id, omschrijving = excluded.omschrijving, volgorde = excluded.volgorde, actief = 1`)
+          .run(d.naam, h.id, d.omschrijving, i + 1);
+      });
+      zorgVoorDiensten();
+      for (const t of teams) {
+        const dienstIds = t.diensten.map((naam) => {
+          const d = q('SELECT id FROM diensten WHERE naam = ?').get(naam);
+          if (!d) throw new Fout(400, `Het team "${t.naam}" verwijst naar een onbekende dienst: ${naam}.`);
+          return d.id;
+        });
+        q(`INSERT INTO teams(naam, omschrijving, diensten, actief) VALUES (?,?,?,1)
+           ON CONFLICT(naam) DO UPDATE SET omschrijving = excluded.omschrijving, diensten = excluded.diensten, actief = 1`)
+          .run(t.naam, t.omschrijving, JSON.stringify(dienstIds));
+      }
+      zorgVoorTeams();
     });
-    audit(ctx, 'opdracht geladen uit bestand', 'opdracht', null, `${activiteiten.length} hoofdactiviteiten, ${themas.length} thema's, ${leveringen.length} leveringen`);
+    audit(ctx, 'opdracht geladen uit bestand', 'opdracht', null, `${activiteiten.length} hoofdactiviteiten, ${themas.length} thema's, ${leveringen.length} leveringen, ${diensten.length} diensten, ${teams.length} teams`);
     sein('opdracht', { door: ctx.gebruiker, tekstRegel: 'heeft de inrichting van de opdracht bijgewerkt' });
     return opdrachtVolledig();
   });
@@ -679,6 +738,12 @@ function maakApi({ db, kluis, live, config }) {
       hoofdactiviteiten: v.hoofdactiviteiten.filter((h) => h.actief).map(({ naam, doel, prioriteit, budget }) => ({ naam, doel, prioriteit, budget })),
       themas: v.themas.map(({ naam, toelichting, indicatoren }) => ({ naam, toelichting, indicatoren })),
       leveringen: v.leveringen.map(({ datum: d, moment, omschrijving, overleg }) => ({ datum: d, moment, omschrijving, overleg })),
+      diensten: alleDiensten().filter((d) => d.actief).map((d) => ({
+        naam: d.naam, hoofdactiviteit: v.hoofdactiviteiten.find((h) => h.id === d.hoofdactiviteit_id)?.naam || '', omschrijving: d.omschrijving,
+      })),
+      teams: alleTeams().filter((t) => t.actief).map((t) => ({
+        naam: t.naam, omschrijving: t.omschrijving, diensten: alleDiensten().filter((d) => t.diensten.includes(d.id)).map((d) => d.naam),
+      })),
     };
   });
 
@@ -705,6 +770,135 @@ function maakApi({ db, kluis, live, config }) {
       .run(activiteit, periode, tekst(b.prioriteit, 4000), tekst(b.ontwikkelingen, 4000), besteding, tekst(b.verschuiving, 4000), ctx.gebruiker.id, nu());
     audit(ctx, 'voortgang bijgewerkt', 'voortgang', activiteit, periode);
     sein('voortgang', { door: ctx.gebruiker });
+    return { ok: true };
+  });
+
+  // ================= Teams en diensten =================
+  // Elke hoofdactiviteit heeft minstens één dienst, anders valt er niets op te registreren.
+  function zorgVoorDiensten() {
+    for (const h of q('SELECT id, naam FROM hoofdactiviteiten WHERE actief = 1 ORDER BY volgorde, id').all()) {
+      if (q('SELECT 1 FROM diensten WHERE hoofdactiviteit_id = ?').get(h.id)) continue;
+      const naam = q('SELECT 1 FROM diensten WHERE naam = ?').get(h.naam) ? `${h.naam} (algemeen)` : h.naam;
+      q('INSERT INTO diensten(naam, hoofdactiviteit_id, volgorde) VALUES (?,?,?)').run(naam, h.id, q('SELECT COALESCE(MAX(volgorde), 0) + 1 v FROM diensten').get().v);
+    }
+  }
+  // Zijn er nog geen teams, dan krijgt elke hoofdactiviteit een eigen team als startpunt.
+  function zorgVoorTeams() {
+    if (q('SELECT 1 FROM teams').get()) return;
+    for (const h of q('SELECT id, naam FROM hoofdactiviteiten WHERE actief = 1 ORDER BY volgorde, id').all()) {
+      const dienstIds = q('SELECT id FROM diensten WHERE hoofdactiviteit_id = ? AND actief = 1').all(h.id).map((d) => d.id);
+      q('INSERT INTO teams(naam, diensten) VALUES (?,?)').run(`Team ${h.naam}`, JSON.stringify(dienstIds));
+    }
+  }
+  function ledenVan(teamId) {
+    return q("SELECT id, naam, rol, teams FROM gebruikers WHERE actief = 1 AND rol <> 'beheerder' ORDER BY naam").all()
+      .filter((u) => ids(u.teams).includes(teamId)).map(({ id, naam, rol }) => ({ id, naam, rol }));
+  }
+
+  // Wie zit in welk team en wat doet dat team? Met werkvoorraad voor wie in de dossiers van dat team mag.
+  route('GET', '/api/teams', (ctx) => {
+    const g = ctx.gebruiker;
+    const t0 = vandaag();
+    const teams = alleTeams().map((t) => {
+      const magCijfers = g.rol === 'coordinator' || (g.rol === 'medewerker' && g.teams.includes(t.id));
+      return {
+        id: t.id, naam: t.naam, omschrijving: t.omschrijving, diensten: t.diensten, actief: t.actief, leden: ledenVan(t.id),
+        cijfers: magCijfers ? {
+          lopend: q("SELECT COUNT(*) n FROM dossiers WHERE team_id = ? AND status <> 'afgesloten'").get(t.id).n,
+          wachtend: q(`SELECT COUNT(*) n FROM dossiers d WHERE d.team_id = ? AND d.soort = 'individueel' AND d.status = 'aangemeld'
+            AND NOT EXISTS (SELECT 1 FROM contacten c WHERE c.dossier_id = d.id)`).get(t.id).n,
+          afspraken: q("SELECT COUNT(*) n FROM afspraken a JOIN dossiers d ON d.id = a.dossier_id WHERE d.team_id = ? AND a.status = 'open'").get(t.id).n,
+          teLaat: q(`SELECT COUNT(*) n FROM afspraken a JOIN dossiers d ON d.id = a.dossier_id
+            WHERE d.team_id = ? AND a.status = 'open' AND a.deadline IS NOT NULL AND a.deadline < ?`).get(t.id, t0).n,
+        } : null,
+      };
+    });
+    return {
+      teams: g.rol === 'medewerker' ? teams.filter((t) => t.actief) : teams,
+      diensten: alleDiensten(),
+      zonderTeam: g.rol === 'medewerker' ? [] : q("SELECT id, naam, teams FROM gebruikers WHERE actief = 1 AND rol = 'medewerker' ORDER BY naam").all()
+        .filter((u) => !ids(u.teams).length).map(({ id, naam }) => ({ id, naam })),
+      medewerkers: g.rol === 'medewerker' ? [] : q("SELECT id, naam, rol FROM gebruikers WHERE actief = 1 AND rol <> 'beheerder' ORDER BY naam").all(),
+    };
+  });
+
+  function leesTeam(b) {
+    const bestaand = new Set(alleDiensten().map((d) => d.id));
+    return {
+      naam: tekst(b.naam, 120, { verplicht: true, naam: 'Naam van het team' }), omschrijving: tekst(b.omschrijving, 500),
+      diensten: [...new Set((Array.isArray(b.diensten) ? b.diensten : []).map(Number).filter((id) => bestaand.has(id)))],
+    };
+  }
+  // Leden van een team vastleggen. Rechten gaan direct in: wie van team wisselt, krijgt een verse verbinding.
+  function zetLeden(teamId, leden) {
+    const gewenst = new Set((Array.isArray(leden) ? leden : []).map(Number));
+    for (const u of q("SELECT id, teams FROM gebruikers WHERE rol <> 'beheerder'").all()) {
+      const huidig = ids(u.teams);
+      const zitErin = huidig.includes(teamId);
+      if (zitErin === gewenst.has(u.id)) continue;
+      const nieuw = zitErin ? huidig.filter((t) => t !== teamId) : [...huidig, teamId];
+      q('UPDATE gebruikers SET teams = ? WHERE id = ?').run(JSON.stringify(nieuw), u.id);
+      live.verbreek(u.id);
+    }
+  }
+
+  route('POST', '/api/teams', (ctx) => {
+    eisRol(ctx, 'coordinator', 'beheerder');
+    const t = leesTeam(ctx.body);
+    if (q('SELECT 1 FROM teams WHERE naam = ?').get(t.naam)) throw new Fout(400, 'Er bestaat al een team met deze naam.');
+    const id = Number(q('INSERT INTO teams(naam, omschrijving, diensten) VALUES (?,?,?)').run(t.naam, t.omschrijving, JSON.stringify(t.diensten)).lastInsertRowid);
+    if (ctx.body.leden !== undefined) zetLeden(id, ctx.body.leden);
+    audit(ctx, 'team toegevoegd', 'team', id, t.naam);
+    sein('organisatie', { door: ctx.gebruiker });
+    return { id };
+  });
+
+  route('PUT', '/api/teams/:id', (ctx) => {
+    eisRol(ctx, 'coordinator', 'beheerder');
+    const id = Number(ctx.params.id);
+    if (!q('SELECT 1 FROM teams WHERE id = ?').get(id)) throw new Fout(404, 'Team niet gevonden.');
+    const t = leesTeam(ctx.body);
+    if (q('SELECT 1 FROM teams WHERE naam = ? AND id <> ?').get(t.naam, id)) throw new Fout(400, 'Er bestaat al een team met deze naam.');
+    q('UPDATE teams SET naam = ?, omschrijving = ?, diensten = ?, actief = ? WHERE id = ?')
+      .run(t.naam, t.omschrijving, JSON.stringify(t.diensten), ctx.body.actief === false ? 0 : 1, id);
+    if (ctx.body.leden !== undefined) zetLeden(id, ctx.body.leden);
+    audit(ctx, 'team gewijzigd', 'team', id, t.naam);
+    sein('organisatie', { door: ctx.gebruiker });
+    return { ok: true };
+  });
+
+  function leesDienst(b) {
+    const activiteit = geheel(b.hoofdactiviteit_id, 1, 1e9);
+    if (!activiteit || !activiteitBestaat(activiteit)) throw new Fout(400, 'Kies de hoofdactiviteit waar deze dienst onder valt.');
+    return { naam: tekst(b.naam, 120, { verplicht: true, naam: 'Naam van de dienst' }), omschrijving: tekst(b.omschrijving, 500), hoofdactiviteit_id: activiteit };
+  }
+
+  route('POST', '/api/diensten', (ctx) => {
+    eisRol(ctx, 'coordinator', 'beheerder');
+    const d = leesDienst(ctx.body);
+    if (q('SELECT 1 FROM diensten WHERE naam = ?').get(d.naam)) throw new Fout(400, 'Er bestaat al een dienst met deze naam.');
+    const volgorde = q('SELECT COALESCE(MAX(volgorde), 0) + 1 v FROM diensten').get().v;
+    const id = Number(q('INSERT INTO diensten(naam, hoofdactiviteit_id, omschrijving, volgorde) VALUES (?,?,?,?)').run(d.naam, d.hoofdactiviteit_id, d.omschrijving, volgorde).lastInsertRowid);
+    audit(ctx, 'dienst toegevoegd', 'dienst', id, d.naam);
+    sein('organisatie', { door: ctx.gebruiker });
+    return { id };
+  });
+
+  route('PUT', '/api/diensten/:id', (ctx) => {
+    eisRol(ctx, 'coordinator', 'beheerder');
+    const id = Number(ctx.params.id);
+    const oud = q('SELECT * FROM diensten WHERE id = ?').get(id);
+    if (!oud) throw new Fout(404, 'Dienst niet gevonden.');
+    const d = leesDienst(ctx.body);
+    if (q('SELECT 1 FROM diensten WHERE naam = ? AND id <> ?').get(d.naam, id)) throw new Fout(400, 'Er bestaat al een dienst met deze naam.');
+    transactie(db, () => {
+      q('UPDATE diensten SET naam = ?, hoofdactiviteit_id = ?, omschrijving = ?, actief = ? WHERE id = ?')
+        .run(d.naam, d.hoofdactiviteit_id, d.omschrijving, ctx.body.actief === false ? 0 : 1, id);
+      // Verhuist een dienst naar een andere hoofdactiviteit, dan verhuizen de dossiers mee: de verantwoording volgt de dienst.
+      if (d.hoofdactiviteit_id !== oud.hoofdactiviteit_id) q('UPDATE dossiers SET hoofdactiviteit_id = ? WHERE dienst_id = ?').run(d.hoofdactiviteit_id, id);
+    });
+    audit(ctx, 'dienst gewijzigd', 'dienst', id, d.naam);
+    sein('organisatie', { door: ctx.gebruiker });
     return { ok: true };
   });
 
@@ -735,16 +929,17 @@ function maakApi({ db, kluis, live, config }) {
 
   // ================= Beheer =================
   const aantalActief = () => q('SELECT COUNT(*) n FROM gebruikers WHERE actief = 1').get().n;
-  function leesActiviteiten(waarde) {
-    return [...new Set((Array.isArray(waarde) ? waarde : []).map(Number).filter((id) => Number.isInteger(id) && activiteitBestaat(id)))];
+  function leesTeams(waarde) {
+    const bestaand = new Set(alleTeams().map((t) => t.id));
+    return [...new Set((Array.isArray(waarde) ? waarde : []).map(Number).filter((id) => bestaand.has(id)))];
   }
 
   route('GET', '/api/gebruikers', (ctx) => {
     eisRol(ctx, 'beheerder');
     return {
       max: config.maxGebruikers, actief: aantalActief(), online: live.online(),
-      gebruikers: q('SELECT id, gebruikersnaam, naam, rol, activiteiten, actief, moet_wijzigen, laatst_ingelogd, geblokkeerd_tot FROM gebruikers ORDER BY actief DESC, naam').all()
-        .map((g) => ({ ...g, activiteiten: JSON.parse(g.activiteiten), actief: !!g.actief, moet_wijzigen: !!g.moet_wijzigen, geblokkeerd: g.geblokkeerd_tot > Date.now() })),
+      gebruikers: q('SELECT id, gebruikersnaam, naam, rol, teams, actief, moet_wijzigen, laatst_ingelogd, geblokkeerd_tot FROM gebruikers ORDER BY actief DESC, naam').all()
+        .map((g) => ({ ...g, teams: ids(g.teams), actief: !!g.actief, moet_wijzigen: !!g.moet_wijzigen, geblokkeerd: g.geblokkeerd_tot > Date.now() })),
     };
   });
 
@@ -756,9 +951,9 @@ function maakApi({ db, kluis, live, config }) {
     if (q('SELECT 1 FROM gebruikers WHERE gebruikersnaam = ?').get(gebruikersnaam)) throw new Fout(400, 'Deze gebruikersnaam bestaat al.');
     if (aantalActief() >= config.maxGebruikers) throw new Fout(400, `Het maximum van ${config.maxGebruikers} actieve medewerkers is bereikt. Zet eerst een account op inactief.`);
     const wachtwoord = bev.tijdelijkWachtwoord();
-    const id = Number(q('INSERT INTO gebruikers(gebruikersnaam, naam, rol, activiteiten, wachtwoord, aangemaakt) VALUES (?,?,?,?,?,?)')
+    const id = Number(q('INSERT INTO gebruikers(gebruikersnaam, naam, rol, teams, wachtwoord, aangemaakt) VALUES (?,?,?,?,?,?)')
       .run(gebruikersnaam, tekst(b.naam, 120, { verplicht: true, naam: 'Naam' }), keuze(b.rol, ROLLEN, 'Rol'),
-        JSON.stringify(leesActiviteiten(b.activiteiten)), await bev.hashWachtwoord(wachtwoord), nu()).lastInsertRowid);
+        JSON.stringify(leesTeams(b.teams)), await bev.hashWachtwoord(wachtwoord), nu()).lastInsertRowid);
     audit(ctx, 'account aangemaakt', 'gebruiker', id, gebruikersnaam);
     sein('gebruikers');
     return { id, tijdelijk_wachtwoord: wachtwoord };
@@ -774,11 +969,11 @@ function maakApi({ db, kluis, live, config }) {
     const rol = keuze(b.rol ?? oud.rol, ROLLEN, 'Rol');
     if (id === ctx.gebruiker.id && (!actief || rol !== 'beheerder')) throw new Fout(400, 'Je kunt je eigen beheerdersaccount niet uitschakelen of van rol wijzigen.');
     if (actief && !oud.actief && aantalActief() >= config.maxGebruikers) throw new Fout(400, `Het maximum van ${config.maxGebruikers} actieve medewerkers is bereikt.`);
-    q('UPDATE gebruikers SET naam = ?, rol = ?, activiteiten = ?, actief = ? WHERE id = ?')
+    q('UPDATE gebruikers SET naam = ?, rol = ?, teams = ?, actief = ? WHERE id = ?')
       .run(tekst(b.naam ?? oud.naam, 120, { verplicht: true, naam: 'Naam' }), rol,
-        JSON.stringify(b.activiteiten === undefined ? JSON.parse(oud.activiteiten) : leesActiviteiten(b.activiteiten)), actief ? 1 : 0, id);
+        JSON.stringify(b.teams === undefined ? ids(oud.teams) : leesTeams(b.teams)), actief ? 1 : 0, id);
     // Rechten gaan direct in: lopende sessies van dit account vervallen.
-    if (!actief || rol !== oud.rol || b.activiteiten !== undefined) {
+    if (!actief || rol !== oud.rol || b.teams !== undefined) {
       q('DELETE FROM sessies WHERE gebruiker_id = ? AND gebruiker_id <> ?').run(id, ctx.gebruiker.id);
       if (id !== ctx.gebruiker.id) live.verbreek(id);
     }

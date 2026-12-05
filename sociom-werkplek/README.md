@@ -19,10 +19,19 @@ De opbouw volgt twee vragen, in deze volgorde.
 | Registratie | medewerkers, coördinatoren | Dossiers van inwoners en van groepen of activiteiten. Gespreksverslagen vastleggen, met de afspraken uit dat gesprek er direct bij. |
 | Afspraken | medewerkers, coördinatoren | Alle afspraken op één plek: te laat, vandaag, deze week, later. Afvinken, laten vervallen, losse afspraak toevoegen. |
 | Signalen | medewerkers, coördinatoren | Patronen die je in de wijk opvallen en ervaringen van inwoners en partners, zonder koppeling aan een persoon. |
+| Teams | iedereen (inrichten: coördinator, beheerder) | De teams met hun medewerkers, diensten en werkvoorraad, en de lijst van diensten. |
 | Opdracht | iedereen (inrichten: coördinator) | Wat de opdrachtgever vraagt, de leverkalender, en per onderdeel waar je het vastlegt. |
 | Verantwoording | coördinatoren | De rapportage per hoofdactiviteit en periode, afdrukken als pdf en cijfers exporteren (csv). |
 | Beheer | beheerder | Accounts (maximaal 200), logboek en back-up. |
 | Mijn account | iedereen | Wachtwoord wijzigen. |
+
+### Teams en diensten
+
+De indeling heeft drie lagen. Een **hoofdactiviteit** is waar de opdrachtgever voor betaalt en waarover je verantwoordt. Een **dienst** is wat de organisatie aanbiedt; elke dienst hoort bij precies één hoofdactiviteit. Een **team** bestaat uit medewerkers en levert een of meer diensten.
+
+Een medewerker kiest bij een nieuw dossier alleen de dienst, en ziet daarbij alleen de diensten van het eigen team. De hoofdactiviteit en het team volgen daaruit. Zo hoeft niemand te weten hoe de beschikking is ingedeeld om goed te registreren, en telt elk dossier vanzelf onder de juiste hoofdactiviteit mee. Leveren meerdere teams dezelfde dienst en zit iemand in meer dan één daarvan, dan vraagt het formulier ook om het team.
+
+In de app Teams ziet iedereen de teams, hun diensten en wie er lid is. Van het eigen team (en als coördinator van alle teams) zie je ook de werkvoorraad: lopende dossiers, inwoners die wachten op een eerste contact, open afspraken en afspraken die te laat zijn. Coördinatoren en de beheerder maken teams en diensten aan en wijzigen ze. Een wijziging in de samenstelling van een team werkt direct door in wat iemand mag zien. Verhuist een dienst naar een andere hoofdactiviteit, dan verhuizen de dossiers van die dienst mee.
 
 ### Afspraken
 
@@ -66,7 +75,7 @@ Wat is ingebouwd:
 - **Versleutelde opslag van gevoelige velden.** Naam, contactgegevens, hulpvraag, verslagen en afspraken staan versleuteld in de database (AES-256-GCM). De sleutel staat in een apart bestand, los van de database en de back-ups.
 - **Versleutelde verbinding.** Met een eigen certificaat draait de werkplek over https.
 - **Inloggen.** Wachtwoorden van minimaal 12 tekens, opgeslagen met scrypt. Een nieuw account krijgt een tijdelijk wachtwoord dat bij de eerste keer inloggen moet worden gewijzigd. Na 5 mislukte pogingen is het account 15 minuten geblokkeerd. Een sessie verloopt na 30 minuten inactiviteit.
-- **Rollen.** Een medewerker ziet zijn eigen dossiers en die van zijn eigen hoofdactiviteit. Een coördinator ziet alles en kan exporteren. De beheerder beheert accounts en ziet geen dossiers.
+- **Rollen en teams.** Een medewerker ziet zijn eigen dossiers en die van de teams waarin hij zit. Een coördinator ziet alles en kan exporteren. De beheerder beheert accounts en ziet geen dossiers.
 - **Logboek.** Inloggen, inzien van een dossier, wijzigen, exporteren en accountbeheer worden vastgelegd.
 - **Dataminimalisatie.** Geen BSN, geboortejaar in plaats van geboortedatum, signalen en ervaringen zonder koppeling aan een persoon.
 - **Technische maatregelen in de browser.** Strikte content security policy, sessiecookie die niet door scripts te lezen is, bescherming tegen verzoeken vanaf andere websites.
@@ -103,14 +112,28 @@ npm run demo
 npm start
 ```
 
-De demo vult een lege omgeving met een fictieve opdracht, fictieve medewerkers en fictieve inwoners, en toont de accounts waarmee je kunt inloggen. Open de werkplek in twee browservensters met twee verschillende accounts om het live samenwerken te zien. Gebruik de demo nooit op een omgeving met echte gegevens.
+De demo vult een lege omgeving met een fictieve opdracht, fictieve diensten en teams, fictieve medewerkers en fictieve inwoners, en toont de accounts waarmee je kunt inloggen. Open de werkplek in twee browservensters met twee verschillende accounts om het live samenwerken te zien. Gebruik de demo nooit op een omgeving met echte gegevens.
+
+### Proefversie in de browser
+
+Voor een eerste indruk zonder server is er een proefversie. Die bevat dezelfde schermen en dezelfde serverlogica, maar draait volledig in de browser: de database is een bestand in het geheugen van de browser, en collega's worden nagespeeld om het live samenwerken te laten zien. Bouwen gaat zo:
+
+```
+npm install --no-save sql.js
+node proef/bouw.js proef-uit node_modules/sql.js/dist/sql-asm.js
+```
+
+De map `proef-uit` is daarna een losse website die je met elke eenvoudige webserver kunt tonen. Op het inlogscherm kies je als wie je wilt kijken. Met de knop Proef in de taakbalk laat je een collega meewerken, wissel je van account, laad je een eigen inrichtingsbestand of begin je opnieuw.
+
+De proefversie is uitsluitend bedoeld om te kijken en te wennen. Zij heeft **geen echte beveiliging**: geen versleuteling, geen netwerkafscherming en geen echte wachtwoordcontrole. Voer er nooit gegevens van echte inwoners in. `sql.js` is alleen nodig om de proefversie te bouwen; de werkplek zelf blijft zonder pakketten van derden.
 
 ### De eigen opdracht laden
 
-De opdracht staat in een inrichtingsbestand (json). `scripts/voorbeeld-opdracht.json` laat de opbouw zien met een verzonnen opdracht. Laden kan op twee manieren:
+De opdracht staat in een inrichtingsbestand (json). `scripts/voorbeeld-opdracht.json` laat de opbouw zien met een verzonnen opdracht, inclusief diensten en teams. Staan er geen diensten of teams in het bestand, dan krijgt elke hoofdactiviteit één dienst en één team, die je daarna in de app Teams aanpast. Laden kan op drie manieren:
 
 - in de app Opdracht, tabblad Inrichten, als coördinator;
-- bij een proef: `npm run demo -- pad/naar/opdracht.json` (eigen inrichting, verzonnen registraties).
+- bij een proef: `npm run demo -- pad/naar/opdracht.json` (eigen inrichting, verzonnen registraties);
+- in de proefversie in de browser, via de knop Proef (het bestand blijft in de browser).
 
 Het inrichtingsbestand van de eigen organisatie hoort niet in deze broncode. Bestanden met de naam `opdracht-*.json` worden daarom door git genegeerd, net als de map met gegevens, sleutels en certificaten.
 
@@ -149,7 +172,7 @@ Plan dit elke nacht in. De back-up bevat de versleutelde gegevens; bewaar het sl
 npm test
 ```
 
-De tests starten een echte server en controleren onder meer: toegang per rol en per hoofdactiviteit, blokkade na mislukte pogingen, weigering van verzoeken van buiten het interne netwerk, versleuteling in de database, het maximum van 200 accounts, de berekening van de rapportage, het afschermen van kleine aantallen en dat live-meldingen geen inhoud bevatten.
+De tests starten een echte server en controleren onder meer: toegang per rol en per team, registreren per dienst, blokkade na mislukte pogingen, weigering van verzoeken van buiten het interne netwerk, versleuteling in de database, het maximum van 200 accounts, de berekening van de rapportage, het afschermen van kleine aantallen en dat live-meldingen geen inhoud bevatten.
 
 ## Opbouw van de code
 
@@ -157,5 +180,6 @@ De tests starten een echte server en controleren onder meer: toegang per rol en 
 server/     de server: instellingen, beveiliging, database, live-verbinding, rapportage, api
 public/     het bureaublad en de apps (html, css, javascript, lettertypen)
 scripts/    demo, back-up, certificaat, voorbeeld van een inrichtingsbestand
+proef/      bouwscript en browseronderdelen van de proefversie
 test/       geautomatiseerde tests
 ```

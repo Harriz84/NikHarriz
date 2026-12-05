@@ -4,12 +4,13 @@ import portal from './apps/portal.js';
 import registratie from './apps/registratie.js';
 import afspraken from './apps/afspraken.js';
 import signalen from './apps/signalen.js';
+import teams from './apps/teams.js';
 import opdracht from './apps/opdracht.js';
 import verantwoording from './apps/verantwoording.js';
 import beheer from './apps/beheer.js';
 import account from './apps/account.js';
 
-const APPS = [portal, registratie, afspraken, signalen, opdracht, verantwoording, beheer, account];
+const APPS = [portal, registratie, afspraken, signalen, teams, opdracht, verantwoording, beheer, account];
 const inlog = document.getElementById('inlog');
 const bureaublad = document.getElementById('bureaublad');
 const vensterVak = document.getElementById('vensters');
@@ -210,10 +211,11 @@ export function openApp(id, args) {
   naarVoren(v);
 }
 
-function sluitVenster(id) {
+async function sluitVenster(id) {
   const v = vensters.get(id);
   if (!v) return;
-  if (v.api?.magSluiten && !v.api.magSluiten()) return;
+  if (v.api?.magSluiten && !(await v.api.magSluiten())) return;
+  if (vensters.get(id) !== v) return;
   v.opruimen.forEach((fn) => fn());
   v.api?.sluit?.();
   v.el.remove();
@@ -268,15 +270,22 @@ function verbindLive() {
           ticker.classList.add('nieuw');
         }
       }
-      if (g.wat === 'opdracht' || g.wat === 'gebruikers') ververBasis();
-      bus.dispatchEvent(new CustomEvent('wijziging', { detail: g }));
+      // Bij een wijziging in de inrichting eerst de basisgegevens verversen, dan pas de apps laten hertekenen.
+      if (['opdracht', 'gebruikers', 'organisatie'].includes(g.wat)) ververBasis().then(() => bus.dispatchEvent(new CustomEvent('wijziging', { detail: g })));
+      else bus.dispatchEvent(new CustomEvent('wijziging', { detail: g }));
     }
   };
   stroom.onerror = () => {
     // De browser probeert zelf opnieuw. Is de sessie verlopen, dan merkt de volgende handeling dat.
     document.getElementById('taak-online')?.classList.add('offline');
   };
-  stroom.onopen = () => document.getElementById('taak-online')?.classList.remove('offline');
+  let eerder = false;
+  stroom.onopen = () => {
+    document.getElementById('taak-online')?.classList.remove('offline');
+    // Na een onderbreking (ook als je rechten zijn gewijzigd) alles opnieuw ophalen: er kan iets gemist zijn.
+    if (eerder) ververBasis().then(() => bus.dispatchEvent(new CustomEvent('wijziging', { detail: { type: 'wijziging', wat: 'organisatie', dossier_id: null, tekst: '', door: null } })));
+    eerder = true;
+  };
 }
 
 async function ververBasis() {
